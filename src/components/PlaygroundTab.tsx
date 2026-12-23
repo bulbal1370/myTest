@@ -46,6 +46,7 @@ import {
 } from '../types';
 import { getAccessibleTokenStyle, getChartPalette } from '../utils/accessibility';
 import { ConceptTooltip } from './ConceptTooltip';
+import { SensitivityAnalysisPanel } from './SensitivityAnalysisPanel';
 
 interface PlaygroundTabProps {
   lang: 'fa' | 'en';
@@ -1143,6 +1144,23 @@ export const PlaygroundTab: React.FC<PlaygroundTabProps> = ({
         </div>
 
       </div>
+
+      {/* Automated 2D Sensitivity Analysis Heatmap & LLMs-from-scratch Reference Implementations */}
+      <SensitivityAnalysisPanel
+        lang={lang}
+        accessibility={accessibility}
+        activeModel={activeModel}
+        activePrompt={activePrompt}
+        intervention={intervention}
+        metric={metric}
+        normalization={normalization}
+        temperature={temperature}
+        sinkCount={sinkCount}
+        mHorizon={mHorizon}
+        setMHorizon={setMHorizon}
+        budgetPercent={budgetPercent}
+        setBudgetPercent={setBudgetPercent}
+      />
     </div>
   );
 };

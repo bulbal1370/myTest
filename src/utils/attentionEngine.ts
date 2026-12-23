@@ -8,6 +8,7 @@ import {
   SlidingWindowConfig 
 } from '../types';
 import { tokenizePrompt } from './futureKlEngine';
+import { estimateKvCacheBytesRasbt, getEstimatedHeadDim } from '../data/llmsFromScratchCode';
 
 /**
  * Exact code snippets extracted from the official papers & GitHub repositories
@@ -143,6 +144,44 @@ def compute_future_kl_oracle(model, prompt_tokens, Y_fixed, m_horizon=50):
     return importance_scores`,
     explanationFa: 'اوراکل تحلیلی Future-KL با پوشاندن صفر هر توکن در کش KV و محاسبه واگرایی توزیع احتمال در افق آینده m گام، میزان نیاز واقعی مدل به هر توکن را اندازه می‌گیرد؛ بالاترین دقت بازیابی (۸۸.۴٪) و حداقل افت درست‌نمایی.',
     explanationEn: 'Our Future-KL causal oracle measures the genuine downstream output shift caused by zero-masking each KV token, establishing the empirical upper bound for token retention.'
+  },
+  rasbt_kv_cache: {
+    repo: 'github.com/rasbt/LLMs-from-scratch (ch04/03_kv-cache)',
+    paper: 'Build a Large Language Model (From Scratch) — Sebastian Raschka (GPT with KV Cache & ptr_cur)',
+    pythonCode: `# Source: ch04/03_kv-cache/gpt_with_kv_cache_optimized.py
+# Pre-allocated KV buffers avoid repeated torch.cat allocations
+self.register_buffer("cache_k", None, persistent=False)
+self.register_buffer("cache_v", None, persistent=False)
+self.ptr_cur = 0
+
+def update_kv(self, keys_new, values_new, window_size):
+    num_tokens = keys_new.shape[1]
+    if self.ptr_cur + num_tokens > window_size:
+        shift = (self.ptr_cur + num_tokens) - window_size
+        self.cache_k[:, :-shift] = self.cache_k[:, shift:].clone()
+        self.cache_v[:, :-shift] = self.cache_v[:, shift:].clone()
+        self.ptr_cur = window_size - num_tokens
+    end = self.ptr_cur + num_tokens
+    self.cache_k[:, self.ptr_cur:end] = keys_new
+    self.cache_v[:, self.ptr_cur:end] = values_new
+    self.ptr_cur = end
+    return self.cache_k[:, :self.ptr_cur], self.cache_v[:, :self.ptr_cur]`,
+    explanationFa: 'الگوی رسمی مخزن LLMs-from-scratch با ثبت بافرهای غیرماندگار cache_k/cache_v و اشاره‌گر ptr_cur که دقیقاً بستر مناسب برای اعمال ماسک‌گذاری درون‌جای Future-KL بدون حذف فیزیکی توکن‌ها را فراهم می‌کند.',
+    explanationEn: 'Official LLMs-from-scratch pattern registering cache_k/cache_v buffers with pointer ptr_cur, providing a clean zero-reallocation substrate for in-place Future-KL masking.'
+  },
+  rasbt_gqa: {
+    repo: 'github.com/rasbt/LLMs-from-scratch (ch04/04_gqa)',
+    paper: 'Build a Large Language Model (From Scratch) — Grouped-Query Attention & Memory Estimator',
+    pythonCode: `# Source: ch04/04_gqa/gpt_with_kv_gqa.py & memory_estimator_gqa.py
+# Expand shared KV heads to match Query heads via repeat_interleave
+keys = keys.repeat_interleave(self.group_size, dim=1)
+values = values.repeat_interleave(self.group_size, dim=1)
+
+def kv_cache_bytes(batch_size, ctx_len, n_layers, n_kv_groups, head_dim, bytes_per_elem=2):
+    # Factor of 2 accounts for both Key and Value caches
+    return 2 * batch_size * ctx_len * n_layers * n_kv_groups * head_dim * bytes_per_elem`,
+    explanationFa: 'فرمول دقیق برآورد حافظه کش KV و بسط سرهای مشترک GQA با repeat_interleave از مخزن LLMs-from-scratch که در این سامانه برای محاسبه حافظه کل و حافظه صرفه‌جویی‌شده به کار رفته است.',
+    explanationEn: 'Exact GQA KV-cache memory estimator formula and repeat_interleave head expansion kernel from rasbt/LLMs-from-scratch used across this testbed.'
   }
 };
 
@@ -319,9 +358,16 @@ export function generateKVCacheBlocks(
   const blocks: KVCacheBlock[] = [];
   const numBlocks = Math.ceil(N / pageSize);
   
-  // Bytes per token per KV head: 2 (FP16) * head_dim * 2 (Key + Value)
-  const headDim = Math.round(4096 / activeModel.numAttentionHeads) || 64;
-  const bytesPerToken = 2 * headDim * 2; // e.g. 256 bytes per token
+  // Bytes per token per KV head following rasbt/LLMs-from-scratch (ch04/04_gqa/memory_estimator_gqa.py)
+  const headDim = getEstimatedHeadDim(activeModel);
+  const bytesPerToken = estimateKvCacheBytesRasbt({
+    batchSize: 1,
+    seqLen: 1,
+    numLayers: 1,
+    numKvHeads: 1,
+    headDim,
+    dtypeBytes: 2
+  });
   const blockMemoryBytes = pageSize * bytesPerToken;
 
   let activeBlocksCount = 0;

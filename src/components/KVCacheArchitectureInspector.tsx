@@ -891,7 +891,9 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
                 { key: 'snapkv', label: 'SnapKV (ACL 24)' },
                 { key: 'adakv', label: 'AdaKV (2024)' },
                 { key: 'pyramidkv', label: 'PyramidKV (ICML 24)' },
-                { key: 'streaming_llm', label: 'StreamingLLM (ICLR 24)' }
+                { key: 'streaming_llm', label: 'StreamingLLM (ICLR 24)' },
+                { key: 'rasbt_kv_cache', label: 'LLMs-from-scratch KV' },
+                { key: 'rasbt_gqa', label: 'LLMs-from-scratch GQA' }
               ].map(t => (
                 <button
                   key={t.key}
