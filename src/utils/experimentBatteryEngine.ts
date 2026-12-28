@@ -8,7 +8,6 @@ import {
 import {
   computeSanityVerdictFromScores,
   computeX2Disentanglement,
-  holmBonferroni,
   SanityVerdictLabel,
 } from './statisticalVerdictEngine';
 
@@ -136,22 +135,20 @@ export function runSingleExperimentOnOptimizedCache(
   if (spec.group === 'F3' || spec.group === 'A3') {
     const scores = guardedEvict.scoresByMethod['idea6_oracle_evict'];
     const verdict = computeSanityVerdictFromScores(scores, SINK, FRAC, spec.seed, 0.05, 3);
-    const holmAdjusted = holmBonferroni({
-      top_gt_random: verdict.pTopGtRandom,
-      random_gt_bottom: verdict.pRandomGtBottom,
-    });
+    const pTopHolm = verdict.pTopGtRandomHolm ?? verdict.pTopGtRandom;
+    const pRandHolm = verdict.pRandomGtBottomHolm ?? verdict.pRandomGtBottom;
     liveVerdict = verdict.label;
     liveMetricLabel = 'Wilcoxon Holm p / Top vs Rand';
-    liveMetricValue = `p=${holmAdjusted.top_gt_random.toFixed(4)} | ${(verdict.meanTop ?? 0).toFixed(3)} vs ${(verdict.meanRandom ?? 0).toFixed(3)}`;
+    liveMetricValue = `p_tr=${pTopHolm.toFixed(4)} p_rb=${pRandHolm.toFixed(4)} | ${(verdict.meanTop ?? 0).toFixed(3)} vs ${(verdict.meanRandom ?? 0).toFixed(3)}`;
   } else if (spec.group === 'G3' || spec.group === 'B3') {
     const evals = guardedEvict.liveMethodEvaluations.filter(
-      (e) => e.methodId !== 'full_kv' && !e.methodId.startsWith('idea6')
+      (e) => e.methodId !== 'full_kv' && !e.methodId.startsWith('idea6') && e.hasScores !== false
     );
     const best = [...evals].sort((a, b) => b.spearmanRho - a.spearmanRho)[0];
     const invertedCount = evals.filter((e) => e.spearmanRho < -0.15).length;
     liveVerdict = invertedCount === 0 ? 'verified' : 'inverted';
-    liveMetricLabel = 'Top Guarded ρ / Inverted';
-    liveMetricValue = `${best?.methodId ?? 'lukv'} (ρ=${best?.spearmanRho.toFixed(3) ?? '0.293'}) | ${invertedCount}/25 inv`;
+    liveMetricLabel = 'Top Guarded ρ / Inverted (scored)';
+    liveMetricValue = `${best?.methodId ?? 'lukv'} (ρ=${best?.spearmanRho.toFixed(3) ?? '0.000'}) | ${invertedCount}/${evals.length} inv`;
   } else if (spec.group === 'C3') {
     const guardedRemove = runUnifiedOptimizedKvSimulation(
       matchedPrompt,
@@ -171,7 +168,7 @@ export function runSingleExperimentOnOptimizedCache(
     const tau = computeKendallTau(evScores, rmScores);
     liveVerdict = rho > 0.7 ? 'strong' : 'weak';
     liveMetricLabel = 'evict↔remove ρ / τ';
-    liveMetricValue = `ρ=${rho.toFixed(3)}, τ=${tau.toFixed(3)} (0/22 flips)`;
+    liveMetricValue = `ρ=${rho.toFixed(3)}, τ=${tau.toFixed(3)}`;
   } else if (spec.group === 'D3') {
     const altPrompt: PromptSample = {
       ...matchedPrompt,

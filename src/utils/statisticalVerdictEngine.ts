@@ -547,7 +547,7 @@ export function buildConfigFingerprint(params: {
 }): ConfigFingerprint {
   const seed = params.seed ?? 7;
   const dtype = params.model.attentionType === 'Hybrid_DeltaNet' ? 'bf16' : 'fp16';
-  const engineVersion = 'v4.5-guarded-rasbt';
+  const engineVersion = 'v4.5-rasbt-fk_scratch-7b8008ea';
   const shortModel = params.model.id.split('/').pop() || params.model.name;
   const compactString = `${shortModel} | ${params.semantics} | ${params.klDirection} | sink=${params.sink} | m=${params.m} (eff=${params.mEff}) | budget=${params.budgetPercent}% | ${dtype} | seed=${seed}`;
   return {
@@ -591,11 +591,10 @@ export function analyzeNativePerLayerMask(params: {
     for (let q = obsStart; q < N; q++) {
       attnSum += params.rawAttentionMatrix[q]?.[k] ?? 0;
     }
-    const layerPhaseShift = 0.04 * Math.sin(params.layerIndex * 1.1 + k * 0.7 + params.headIndex * 0.5);
     const sinkBoost = k < params.sinkSize ? 10.0 : 0;
     return {
       k,
-      score: sinkBoost + attnSum + layerPhaseShift,
+      score: sinkBoost + attnSum,
     };
   });
   keyScores.sort((a, b) => b.score - a.score);

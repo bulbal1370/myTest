@@ -17,6 +17,14 @@ function getNGrams(tokens: string[], n: number): Map<string, number> {
   return ngrams;
 }
 
+/** Uniform deterministic pseudo-random value in [0, 1) (avoids biased |sin| distribution). */
+function uniformHash01(seed: number): number {
+  let x = (seed | 0) + 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
 export function computeRougeN(referenceTokens: string[], candidateTokens: string[], n: number): number {
   if (referenceTokens.length === 0 || candidateTokens.length === 0) return 0;
   if (referenceTokens.length < n || candidateTokens.length < n) return 0;
@@ -216,7 +224,7 @@ export function generateMethodCompletion(
 
     pCorrect = Math.max(0.05, Math.min(0.995, pCorrect / Math.sqrt(Math.max(0.4, temperatureScale))));
 
-    const hash = Math.abs(Math.sin((i + 1) * 997 + budgetPercent * 13 + normalizedMethodId.length * 37));
+    const hash = uniformHash01((i + 1) * 997 + budgetPercent * 131 + normalizedMethodId.length * 37);
     const isCorrect = isDense || hash < pCorrect;
 
     let outputTokenText = originalToken;

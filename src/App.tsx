@@ -134,7 +134,7 @@ export default function App() {
 
   const filterMatrix =
     accessibility.simulationFilter !== 'none'
-      ? (COLORBLIND_SVG_FILTERS as any)[accessibility.simulationFilter]
+      ? COLORBLIND_SVG_FILTERS[accessibility.simulationFilter]
       : null;
 
   return (

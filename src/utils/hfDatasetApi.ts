@@ -235,24 +235,17 @@ export async function fetchHFDatasetMetadata(datasetId: string): Promise<HFDatas
 
   // Fallback intelligent descriptor
   const parts = cleanId.split('/');
-  const name = parts[parts.length - 1];
   const isPersian = cleanId.toLowerCase().includes('persian') || cleanId.toLowerCase().includes('fa');
   
   return {
     id: cleanId,
     author: parts[0] || 'community',
-    description: `Dataset ${cleanId} imported from Hugging Face Hub. Ready for KV cache retention profiling.`,
-    downloads: 1250,
-    likes: 42,
+    description: `Dataset ${cleanId} (offline profile — live Hugging Face API unreachable). Ready for KV cache retention profiling.`,
+    downloads: 0,
+    likes: 0,
     tags: [isPersian ? 'persian' : 'english', 'benchmark', 'kv-cache-evaluation'],
     splits: ['train', 'test'],
     features: ['instruction', 'context', 'question', 'answer', 'output', 'text'],
-    previewRows: [
-      {
-        question: `Sample problem extracted from ${name}`,
-        context: `Context paragraph with critical evidence markers for evaluating future-token utility divergence.`,
-        answer: `Target continuation with verifiable tokens.`
-      }
-    ]
+    previewRows: []
   };
 }

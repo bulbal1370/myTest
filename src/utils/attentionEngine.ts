@@ -359,12 +359,8 @@ export function generateKVCacheBlocks(
 
     if (anyRetained) activeBlocksCount++;
 
-    const keyNorm = hasSink ? 18.5 : hasEvidence ? 14.2 : 8.5 + (Math.sin(b * 3 + currentLayer) + 1) * 2;
-    const valueNorm = hasSink
-      ? 12.0
-      : hasEvidence
-      ? 16.8
-      : 7.2 + (Math.cos(b * 4 + currentKvHead) + 1) * 2;
+    const keyNorm = hasSink ? 18.5 : hasEvidence ? 14.2 : anyRetained ? 9.8 : 7.4;
+    const valueNorm = hasSink ? 12.0 : hasEvidence ? 16.8 : anyRetained ? 8.6 : 6.2;
 
     blocks.push({
       blockId: b,

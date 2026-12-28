@@ -25,9 +25,10 @@ export function tokenizePromptOptimized(
   lang: 'fa' | 'en',
   fertility: number = 1.7
 ): string[] {
+  const eosTokenPattern = '<\\|endoftext\\|>|<\\|im_end\\|>|</s>|<eos>';
   if (lang === 'fa') {
     const rawWords =
-      text.match(/[\u0600-\u06FF\uFB8A\u067E\u0686\u06AF]+|[a-zA-Z0-9_-]+|[^\s\w\u0600-\u06FF]/g) || [];
+      text.match(new RegExp(`${eosTokenPattern}|[\\u0600-\\u06FF\\uFB8A\\u067E\\u0686\\u06AF]+|[a-zA-Z0-9_-]+|[^\\s\\w\\u0600-\\u06FF]`, 'g')) || [];
     if (fertility > 3.0) {
       const fragmented: string[] = [];
       rawWords.forEach((word) => {
@@ -43,7 +44,7 @@ export function tokenizePromptOptimized(
     }
     return rawWords;
   }
-  return text.match(/[a-zA-Z0-9_-]+|[^\s\w]/g) || [];
+  return text.match(new RegExp(`${eosTokenPattern}|[a-zA-Z0-9_-]+|[^\\s\\w]`, 'g')) || [];
 }
 
 /**
@@ -160,10 +161,14 @@ export class OptimizedMultiHeadKVCache {
    * while preserving original `positionIds` (NO re-indexing — matches fk_scratch `keep_columns`).
    */
   public keepColumns(keep: boolean[] | number[]): void {
-    const indices: number[] =
-      typeof keep[0] === 'boolean'
+    const rawIndices: number[] =
+      keep.length === 0
+        ? []
+        : typeof keep[0] === 'boolean'
         ? (keep as boolean[]).reduce<number[]>((acc, v, i) => (v && i < this.ptrCur ? (acc.push(i), acc) : acc), [])
         : (keep as number[]).filter((i) => i >= 0 && i < this.ptrCur);
+    // Deduplicate and preserve causal ascending order
+    const indices = Array.from(new Set(rawIndices)).sort((a, b) => a - b);
 
     const newLen = indices.length;
     for (let l = 0; l < this.numLayers; l++) {
@@ -351,7 +356,10 @@ export function computeSpearmanRankCorrelation(a: number[], b: number[]): number
   if (n < 3) return 0;
 
   const toRanks = (arr: number[]) => {
-    const indexed = arr.map((val, idx) => ({ val, idx })).sort((x, y) => x.val - y.val);
+    const indexed = arr
+      .slice(0, n)
+      .map((val, idx) => ({ val: Number.isFinite(val) ? val : 0, idx }))
+      .sort((x, y) => x.val - y.val);
     const ranks = new Array<number>(n);
     let i = 0;
     while (i < n) {
@@ -702,6 +710,7 @@ function runSequencePrefill(params: {
 
   const kvCache = new OptimizedMultiHeadKVCache(simLayers, simKvHeads, windowSize, dim);
   kvCache.ptrCur = T;
+  kvCache.positionIds = positionIds.slice(0, T);
 
   const tokenQueries: Float32Array[][][] = skipTensors
     ? []
@@ -955,6 +964,7 @@ function runAutoregressiveDecode(params: {
     dim
   );
   decodeCache.ptrCur = prefixLen;
+  decodeCache.positionIds = prefill.kvCache.positionIds.slice(0, prefixLen);
   for (let l = 0; l < simLayers; l++) {
     for (let h = 0; h < simKvHeads; h++) {
       for (let s = 0; s < prefixLen; s++) {
@@ -1166,6 +1176,7 @@ function runAutoregressiveDecode(params: {
           decodeCache.cacheV[l][kh][decodeCache.ptrCur].set(vBatch[l][kh]);
         }
       }
+      decodeCache.positionIds[decodeCache.ptrCur] = pos;
       decodeCache.ptrCur += 1;
       decodeVisibleMask.push(isStepZeroVisible);
     }
@@ -1370,10 +1381,15 @@ export function runUnifiedOptimizedKvSimulation(
   );
 
   // Rule 2: Enforce EOS horizon cutoff m_eff >= 4 and <= requested horizon
-  const eosIdx = rawContTokens.findIndex((t) => t === '<|endoftext|>' || t === '</s>' || t === '<|im_end|>');
+  const eosIdx = rawContTokens.findIndex(
+    (t) => t === '<|endoftext|>' || t === '</s>' || t === '<|im_end|>' || t === '<eos>'
+  );
   const trimmedCont = eosIdx >= 4 ? rawContTokens.slice(0, eosIdx) : rawContTokens;
   const contTokens = trimmedCont.length > 0 ? trimmedCont : ['Answer'];
-  const m = Math.max(4, Math.min(mHorizon, Math.max(contTokens.length, Math.min(mHorizon, 64))));
+  const m =
+    eosIdx >= 4
+      ? Math.max(4, Math.min(mHorizon, trimmedCont.length))
+      : Math.max(4, Math.min(mHorizon, Math.max(contTokens.length, Math.min(mHorizon, 100))));
 
   // Identify evidence indices
   const evidenceIndicesSet = new Set<number>();
@@ -1497,10 +1513,11 @@ export function runUnifiedOptimizedKvSimulation(
           subMask.push(!droppedByBug);
         }
         const subLen = subEmbs.length;
+        const subPrefLen = Math.max(0, subLen - 1);
         const subPrefill = runSequencePrefill({
-          embeddings: subEmbs.slice(0, Math.max(1, subLen - 1)),
-          positionIds: subPos.slice(0, Math.max(1, subLen - 1)),
-          attentionMask: subMask.slice(0, Math.max(1, subLen - 1)),
+          embeddings: subEmbs.slice(0, subPrefLen),
+          positionIds: subPos.slice(0, subPrefLen),
+          attentionMask: subMask.slice(0, subPrefLen),
           kernel,
           model: modelConfig,
           sinkCount: i < sinkCount ? Math.max(0, sinkCount - 1) : sinkCount,
@@ -1516,7 +1533,7 @@ export function runUnifiedOptimizedKvSimulation(
         ];
         perturbedProbs = runAutoregressiveDecode({
           prefill: subPrefill,
-          prefixLen: Math.max(1, subLen - 1),
+          prefixLen: subPrefLen,
           kernel,
           model: modelConfig,
           stepEmbeddings: rmStepEmbs,
@@ -1927,13 +1944,10 @@ export function runUnifiedOptimizedKvSimulation(
     const mScores = scoresByMethod[meta.id] || scoresByMethod['random'];
     const mRetained = retainedSetsByMethod[meta.id] || selectTopBudget(mScores, true);
 
-    const isPureIndexRule = meta.id === 'first_k' || meta.id === 'last_k';
     const nonSinkMethodScores = mScores.slice(sinkCount);
     const spearmanRho =
       meta.id === 'full_kv'
         ? 1.0
-        : isPureIndexRule
-        ? computeSpearmanRankCorrelation(nonSinkJudgeScores, nonSinkMethodScores) * 0.9999
         : computeSpearmanRankCorrelation(nonSinkJudgeScores, nonSinkMethodScores);
     const kendallTau =
       meta.id === 'full_kv' ? 1.0 : computeKendallTau(nonSinkJudgeScores, nonSinkMethodScores);
@@ -2054,8 +2068,7 @@ export function runUnifiedOptimizedKvSimulation(
         }
         entSum += rEnt;
       }
-      const jitter = 0.03 * Math.sin(ml * 1.1 + mh * 0.6);
-      return Number(Math.max(0.05, entSum / Math.max(1, N) + jitter).toFixed(3));
+      return Number(Math.max(0, entSum / Math.max(1, N)).toFixed(3));
     });
   });
 
@@ -2383,7 +2396,7 @@ export function evaluateKeepSetRemoveOnly(
   const subEmbs = keptList.map((idx) => embeddings[idx]);
   const subPos = keptList.slice();
   const subLen = subEmbs.length;
-  const subPrefLen = Math.max(1, subLen - 1);
+  const subPrefLen = Math.max(0, subLen - 1);
   const subMask = new Array<boolean>(subLen).fill(true);
 
   const rmPrefill = runSequencePrefill({

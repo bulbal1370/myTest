@@ -283,12 +283,14 @@ export function runAllAttachedPaperKernels(
   });
   const hashEvictKept = pickTopK(hashScores);
 
-  // 3c. CAKE: Spatial Entropy H × Temporal Variance V + mean + gamma*var
-  const cakeScores = tokens.map((t, i) => {
+  // 3c. CAKE: Spatial Entropy H × Temporal Variance V + mean + gamma*valueNorm
+  const cakeScores = tokens.map((t) => {
     const H = t.stateFeatures?.recentEntropy ?? 0.5;
     const V = t.stateFeatures?.headVariance ?? 0.01;
-    const gamma = 0.5;
-    return H * (1 + V * 12) + gamma * Math.abs(Math.sin(i * 0.4)) + (t.stateFeatures?.alphaMean ?? 0);
+    const alphaMean = t.stateFeatures?.alphaMean ?? 0;
+    const normTerm = Math.min(1, (t.stateFeatures?.valueNorm ?? 1) / 4);
+    const gamma = 0.25;
+    return H * (1 + V * 12) + gamma * normTerm + alphaMean;
   });
   const cakeKept = pickTopK(cakeScores);
 
