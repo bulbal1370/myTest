@@ -14,10 +14,10 @@ export interface AccessibilitySettings {
 export interface HFModelConfig {
   id: string; // Hugging Face repo ID e.g. "Qwen/Qwen2.5-0.5B-Instruct"
   name: string;
-  family: 'qwen' | 'llama' | 'gemma' | 'gpt2' | 'phi' | 'mistral' | 'custom';
+  family: 'qwen' | 'llama' | 'gemma' | 'gpt2' | 'phi' | 'mistral' | 'olmo' | 'cohere' | 'deepseek' | 'custom';
   paramSize: string; // e.g. "0.49B", "1.5B", "124M"
   contextLength: number;
-  attentionType: 'MHA' | 'GQA' | 'Hybrid_Sliding';
+  attentionType: 'MHA' | 'GQA' | 'Hybrid_Sliding' | 'MLA' | 'Hybrid_DeltaNet' | 'DSA' | 'KV_Sharing';
   numLayers: number;
   numAttentionHeads: number;
   numKvHeads: number;
@@ -30,7 +30,21 @@ export interface HFModelConfig {
   hfUrl: string;
   descriptionFa: string;
   descriptionEn: string;
+  rasbtRef?: string; // e.g. "ch05/11_qwen3" or "reasoning-from-scratch/chC"
+  kvCompressionRatio?: number; // e.g. 0.12 for MLA, 0.5 for KV-sharing, 1.0 for standard
   customAdded?: boolean;
+}
+
+export interface TokenStateFeatures {
+  alphaMean: number;     // x_i[0]: mean incoming attention mass across heads
+  alphaMax: number;      // max head attention mass
+  alphaSum: number;      // cumulative attention mass
+  valueNorm: number;     // x_i[1]: ||v_i||_2 (layer/head-normalized value L2 norm)
+  headVariance: number;  // x_i[2]: sigma_i^2 variance across heads
+  recentEntropy: number; // x_i[3]: H_i entropy over recent query window
+  relPos: number;        // x_i[4]: normalized position i / N
+  distToEnd: number;     // N - 1 - i
+  keyRedundancy: number; // cosine similarity redundancy with neighbor keys
 }
 
 export interface TokenItem {
@@ -40,6 +54,7 @@ export interface TokenItem {
   isEvidence: boolean;
   divergenceSum: number;
   normalizedImportance: number;
+  stateFeatures?: TokenStateFeatures;
   isRetainedByMethod: Record<string, boolean>;
 }
 
@@ -72,6 +87,20 @@ export interface PromptSample {
   description: string;
 }
 
+export interface OptimizedCacheTelemetry {
+  bufferShape: string;       // e.g. "[1, 2, 128, 64]"
+  prefillPtrPos: number;     // ptr_cur after prefill
+  decodeEndPtrPos: number;   // ptr_cur after m decoding steps
+  windowSize: number;        // window_size in gpt_with_kv_cache_optimized.py
+  shiftEvents: number;       // number of window overflow shifts executed
+  fullKvBytes: number;       // exact bytes from rasbt memory estimator
+  retainedKvBytes: number;   // active bytes after method masking/eviction
+  cachedSpeedupVsNoCache: number; // estimated FLOPs/latency speedup of use_cache=True vs False
+  headDim: number;
+  gqaGroupSize: number;
+  architectureKernel: string;
+}
+
 export interface SimulationResult {
   tokens: TokenItem[];
   m_eff: number;
@@ -85,6 +114,7 @@ export interface SimulationResult {
   estimatedFutureKl: number;
   estimatedDeltaNll: number;
   runtimeMs: number;
+  cacheTelemetry?: OptimizedCacheTelemetry;
 }
 
 export interface KVMethodInfo {
@@ -102,6 +132,8 @@ export interface KVMethodInfo {
   strengths: string;
   weaknesses: string;
   status: 'implemented' | 'not_applicable' | 'oracle_upper_bound';
+  rasbtMethodBasis?: string;
+  latencyMs?: number;
 }
 
 export interface ResearchQuestion {

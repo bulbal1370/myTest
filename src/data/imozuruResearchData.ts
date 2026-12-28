@@ -80,15 +80,15 @@ export const IMOZURU_CITATIONS: ImozuruCitation[] = [
   },
   {
     id: 'rahnema_2026',
-    title: 'Future-KL: Causal Downstream Utility Oracle for KV-Cache Eviction & Theoretical Resolution of the Intervention Mismatch',
+    title: 'Future-KL (v4.5): Guarded Leave-One-Out Reference Judge & Behavioral Audit of 25 KV-Cache Methods',
     authors: ['Mohammadreza Rahnema', 'Doctoral Research Advisory Committee'],
     year: 2026,
-    venue: 'PhD Dissertation Core Proposal',
-    arxivId: '2026.FUTURE-KL-PHD',
+    venue: 'PhD Dissertation (v4.5 Guarded Edition)',
+    arxivId: '2026.FUTURE-KL-V45',
     url: '#proposal_core',
-    coreContributionFa: 'ارائه اوراکل علّی Leave-One-Out مبتنی بر واگرایی KL در افق آینده، کشف گسست مداخله (Intervention Mismatch) و تقریب سبک BiLSTM.',
-    coreContributionEn: 'Proposed the Leave-One-Out causal future KL divergence oracle, discovered the Intervention Mismatch anomaly, and amortized surrogate distillation.',
-    significanceForFutureKl: 'سنگ بنای اصلی رساله دکتری که حد بالای نظری استخراج توکن‌های حیاتی را محقق کرده و تناقض گزارش‌های قبلی را حل می‌کند.'
+    coreContributionFa: 'طراحی داور مرجع Leave-One-Out مبتنی بر واگرایی KL در افق آینده، اصلاح باگ attention_mask (همگرایی evict↔remove با ρ=0.882)، و ممیزی ۲۵ روش و تقریب‌گرهای یادگیرنده.',
+    coreContributionEn: 'Formulated the Leave-One-Out Future-KL reference judge, remediated the transformers attention_mask boundary bug (evict↔remove ρ=0.882), and audited 25 KV methods + surrogates.',
+    significanceForFutureKl: 'مبنای داوری مرجع در رساله دکتری که با حذف خطای مرزی، معیار قابل اتکایی برای سنجش رفتار ۲۵ روش فشرده‌سازی KV فراهم می‌کند.'
   }
 ];
 
@@ -146,22 +146,22 @@ export const IMOZURU_EXTRACTS: ImozuruExtract[] = [
   {
     id: 'EXT_06',
     paperId: 'rahnema_2026',
-    section: 'Finding F3 & F4b (Diagnostic Anomaly)',
-    verbatimQuote: 'Physical prompt token removal (remove) alters RoPE positional encodings for all subsequent tokens, introducing severe out-of-distribution phase perturbations. Consequently, token utility rankings derived from "remove" correlate near-zero with actual KV-cache zero-masking "evict" (|Spearman rho| = 0.012, Jaccard = 0.139).',
-    claimId: 'F3',
-    claimSummaryFa: 'گسست مداخله: حذف فیزیکی توکن زاویه فاز RoPE را به هم می‌ریزد؛ در نتیجه برچسب‌های remove با تخلیه کش evict ناهمبسته‌اند (rho=0.012).',
-    claimSummaryEn: 'Intervention Mismatch: physical removal perturbs RoPE phase angles; remove and evict rankings are orthogonal (rho=0.012).',
-    imozuruVineLead: 'کشف بزرگ رساله: حل معمای گزارش report.md و اثبات این‌که سنجش تخریب حافظه باید با ماسک صفر در کش انجام شود نه حذف متنی.'
+    section: 'Step 11 & X6 (Guarded attention_mask Fix)',
+    verbatimQuote: 'Passing an explicit all-ones attention_mask alongside jumped position_ids in transformers 5.20.2 eliminates spurious sequence truncation. Under this guard, r2_pos drops from 0.891 to 0.090 (r2_both = 0.487, content_matters), and remove↔evict converges to rho = 0.882 (22-method rho = 0.980, 0/22 sign flips).',
+    claimId: 'X2 & X6',
+    claimSummaryFa: 'رفع باگ attention_mask: تسلط کاذب جایگاه از ۰.۸۹۱ به ۰.۰۹۰ افت کرد (content_matters) و همبستگی remove↔evict به ۰.۸۸۲ رسید.',
+    claimSummaryEn: 'Explicit all-ones attention_mask guard eliminates sequence-boundary artifacts: r2_pos drops to 0.090 and remove↔evict converges at rho = 0.882.',
+    imozuruVineLead: 'یافته کلیدی نسخه v4.5: توضیح ریشه گسست ۰.۰۱۲ پیشین و اثبات پایداری داور Future-KL.'
   },
   {
     id: 'EXT_07',
     paperId: 'rahnema_2026',
-    section: 'Finding F9 (Learned Surrogate Amortization)',
-    verbatimQuote: 'While the Leave-One-Out Future-KL oracle requires O(N * m) forward evaluations during offline annotation, a lightweight BiLSTM surrogate trained on prefill hidden states predicts token utility in a single O(N) pass, achieving Spearman rho = 0.750 [0.688, 0.811] on held-out prompts.',
-    claimId: 'F9',
-    claimSummaryFa: 'تقریب‌گر یادگیرنده سبک: مدل BiLSTM با یک گذر O(N) روی حالات پنهان پیش‌تکمیل به همبستگی rho=0.750 با اوراکل دست می‌یابد.',
-    claimSummaryEn: 'Learned BiLSTM surrogate predicts future token utility in a single O(N) prefill pass, achieving Spearman rho = 0.750 on held-out prompts.',
-    imozuruVineLead: 'پاسخ قاطع به مسئله پیچیدگی محاسباتی اوراکل و امکان‌پذیر ساختن پیاده‌سازی بلادرنگ در سیستم‌های واقعی سروینگ.'
+    section: 'Section 7.4-7.6 (Surrogate Negative Finding)',
+    verbatimQuote: 'Across 56 multi-family prompts, simple recency achieves 0.955 fidelity, outperforming BiGRU (0.946), MLP (0.934), Linear (0.930), Small Transformer (0.928), and GBM (0.872). Future-KL is therefore established as an offline measurement and behavioral characterization instrument rather than an online surrogate target.',
+    claimId: 'Surr-v4.5',
+    claimSummaryFa: 'یافته منفی سازنده تقریب‌گر: روی ۵۶ پرسش، قاعده تازگی (۰.۹۵۵) از BiGRU (۰.۹۴۶)، MLP و ترنسفورمر کوچک بهتر عمل کرد.',
+    claimSummaryEn: 'Constructive negative finding on 56 prompts: recency (0.955) beats BiGRU (0.946) and MLP (0.934), positioning Future-KL as an offline measurement judge.',
+    imozuruVineLead: 'تضمین شفافیت علمی در دفاع پروپوزال: تفکیک روشن بین «ابزار اندازه‌گیری» و «سیاست برخط».'
   }
 ];
 
@@ -201,30 +201,30 @@ export const IMOZURU_SUBAGENTS: ImozuruHypothesisSubagent[] = [
     nameFa: 'ساب‌ایجنت ب: واقع‌گرای تاخیر محاسباتی و سیستم‌های بلادرنگ (Subagent β)',
     nameEn: 'Subagent β: The Online Latency & Systems Realist',
     avatarIcon: 'Cpu',
-    stance: 'Online Feasibility, Distillation & Single-Pass Inference',
-    hypothesisFa: '«اوراکل آینده‌نگر به دلیل نیاز به رول‌اوت آینده و بار محاسباتی O(N*m) در محیط عملیاتی غیرممکن است؛ تمرکز رساله باید بر تقریب تک‌گذره در پیش‌تکمیل (Prefill Distillation) باشد.»',
-    hypothesisEn: 'An oracle requiring future rollouts is computationally impossible in production; the core research value lies in single-pass prefill distillation.',
+    stance: 'Online Latency, Diagnostic Scope & Surrogate Audit',
+    hypothesisFa: '«داور آینده‌نگر به دلیل پیچیدگی O(N*m) برای سروینگ برخط نیست؛ ممیزی تجربی باید مشخص کند آیا تقریب‌گر یادگیرنده از قاعده تازگی عبور می‌کند یا نقش داور صرفاً اندازه‌گیری و توصیف رفتار است.»',
+    hypothesisEn: 'An O(N*m) leave-one-out judge is inherently offline; empirical auditing must verify whether lightweight surrogates beat recency or whether Future-KL serves strictly as a reference benchmark.',
     evidencePointsFa: [
-      'روش‌های صنعتی (مانند vLLM و TensorRT-LLM) نمی‌توانند پیش از تولید توکن‌ها چندین پاس محاسباتی روی کل کانتکست اجرا کنند.',
-      'پدیده گسست مداخله (F3): تغییر فیزیکی توکن‌ها به علت جابجایی RoPE نتایج را مخدوش می‌کند؛ بنابراین تقریب باید دقیقاً بر روی ساختار درونی کش باشد.',
-      'یافته پایلوت F9: شبکه BiLSTM سبک با استفاده از حالات پنهان پیش‌تکمیل توانست به ضریب همبستگی رتبه‌ای ρ = 0.750 با اوراکل بدون نیاز به تولید آینده دست یابد.'
+      'موتورهای سروینگ صنعتی نیازمند انتخاب تک‌گذره هستند و نمی‌توانند از ادامه Y استفاده کنند.',
+      'آزمون تقریب‌گر روی ۵۶ پرسش (§7.4): قاعده ساده تازگی (۰.۹۵۵) از BiGRU (۰.۹۴۶)، MLP (۰.۹۳۴)، ترنسفورمر کوچک (۰.۹۲۸) و GBM (۰.۸۷۲) بهتر بود.',
+      'در ارزیابی محافظت‌شده ۲۵ روش، هیچ روشی وارونه نشد (۰/۲۵) و LUKV با میانگین ۰.۲۹۳ صدرنشین است که هنوز با آستانه ۰.۷۰ فاصله دارد.'
     ],
     evidencePointsEn: [
-      'Production serving engines (vLLM, TensorRT-LLM) cannot afford multiple forward passes per prompt.',
-      'Intervention Mismatch (F3): Physical modifications distort RoPE phase; approximation must directly operate on internal cache states.',
-      'Pilot Finding F9: A lightweight BiLSTM trained on prefill hidden states achieves Spearman rho = 0.750 with the oracle in a single pass.'
+      'Production serving engines require single-pass scoring without access to future continuation Y.',
+      '56-prompt surrogate audit (§7.4): simple recency (0.955) beats BiGRU (0.946), MLP (0.934), Small Transformer (0.928), and GBM (0.872).',
+      'Across 25 guarded KV methods, 0/25 invert and LUKV leads at 0.293 mean correlation—far below the 0.70 target.'
     ],
     primaryExtractIds: ['EXT_05', 'EXT_06', 'EXT_07'],
     counterArgumentsFa: [
-      'روش‌های هیوریستیک سریع کنونی (H2O, SnapKV) بدون داشتن برچسب اوراکل، قادر به فهم وابستگی‌های علّی عمیق نیستند و در سوزن‌های میانی شکست می‌خورند.',
-      'بدون وجود یک اوراکل دقیق (Ground Truth)، نمی‌توان تقریب‌گرها را به شکل نظارت‌شده آموزش داد.'
+      'حذف تک‌توکنی در متون دارای تکرار (مانند ۱۲ بار تکرار سوزن) آسیب حذف گروهی را حدود ۱۰ برابر بزرگ‌نمایی می‌کند (§6.12).',
+      'معیار ΔNLL در آزمون X8 همبستگی بالایی با دقت وظیفه نهایی نشان نداد (τ = 0.025–0.215).'
     ],
     counterArgumentsEn: [
-      'Existing zero-shot heuristics (H2O, SnapKV) lack causal foresight and fail on intermediate needles without ground truth.',
-      'Without an exact causal oracle, it is impossible to train supervised surrogate models.'
+      'Leave-one-out exaggerates joint subset ablation ~10× when facts repeat in context (§6.12).',
+      'X8 audit shows ΔNLL correlation with final task accuracy remains unestablished (τ = 0.025–0.215).'
     ],
-    resolutionVerdictFa: 'سنتز دو دیدگاه: همگرایی در ساختار معلم-شاگرد (Teacher-Student): اوراکل Future-KL معلم داده‌ساز است و تقریب‌گر برخط شاگرد سبک است (RQ4/F9).',
-    resolutionVerdictEn: 'Dialectical Synthesis: Teacher-Student paradigm. Future-KL is the offline labeler; the lightweight surrogate is the deployed online student (RQ4/F9).'
+    resolutionVerdictFa: 'سنتز نهایی v4.5: Future-KL به‌عنوان ابزار اندازه‌گیری و توصیف رفتار ۲۵ روش (همراه با Shapley گروهی ρ=0.643 و ارزیابی پایان-به-پایان) تثبیت می‌شود.',
+    resolutionVerdictEn: 'Guarded v4.5 synthesis: Future-KL is positioned as a diagnostic reference judge & behavioral characterization tool alongside Monte Carlo Shapley (ρ=0.643).'
   }
 ];
 
@@ -255,27 +255,27 @@ export const IMOZURU_CONCEPTS: ImozuruConceptNode[] = [
   },
   {
     id: 'intervention_mismatch',
-    termEn: 'Intervention Mismatch Disconnect',
-    termFa: 'گسست معنایی مداخله (Remove در برابر Evict)',
+    termEn: 'Guarded Intervention Convergence (v4.5)',
+    termFa: 'همگرایی مداخله پس از گارد ماسک (v4.5)',
     category: 'anomaly',
-    definitionFa: 'ناهماهنگی اساسی میان حذف فیزیکی توکن از پرامپت (که موقعیت و زوایای فاز RoPE را جابجا می‌کند) و ماسک کردن بردار KV با صفر در کش (rho ≈ 0.012).',
-    definitionEn: 'Fundamental semantic disconnect between physical prompt deletion (altering RoPE position IDs) and in-cache zero-masking (rho ≈ 0.012).',
+    definitionFa: 'در اجرای بدون attention_mask صریح در transformers 5.20.2 گسست کاذب ρ=0.012 رخ می‌داد؛ پس از اعمال گارد تمام‌یک در گام ۱۱–۱۲، همبستگی evict↔remove به ρ=0.882 (۲۲ روش: ۰.۹۸۰) رسید.',
+    definitionEn: 'Without explicit all-ones attention_mask on jumped position_ids, a spurious ρ=0.012 disconnect occurred; guarded v4.5 restores evict↔remove convergence to ρ=0.882 (22-method ρ=0.980).',
     originPaperId: 'rahnema_2026',
     keyResearchers: ['Mohammadreza Rahnema', 'Doctoral Committee'],
     connectedConcepts: ['future_kl_divergence', 'pyramidal_funneling'],
-    supportedFindings: ['F3', 'F4b', 'F5']
+    supportedFindings: ['X2-v4.5', 'X6-v4.5', 'F3-v2']
   },
   {
     id: 'future_kl_divergence',
     termEn: 'Downstream Causal KL Divergence',
     termFa: 'واگرایی علّی آینده در غیاب توکن (Future-KL)',
     category: 'causal_theory',
-    definitionFa: 'سنجش میزان تغییر در توزیع پیش‌بینی توکن‌های آینده در افق m زمانی که توکن iام با ماسک صفر از حافظه KV خارج می‌شود: D_KL(P_full || P_{\\i}).',
-    definitionEn: 'Causal impact of masking token i on the predictive distribution of downstream tokens over horizon m: D_KL(P_full || P_{\\i}).',
+    definitionFa: 'سنجش میزان تغییر در توزیع پیش‌بینی توکن‌های آینده در افق m زمانی که توکن iام از حافظه KV خارج می‌شود: D_KL(P_full || P_{\\i}) به‌عنوان ابزار اندازه‌گیری و داور مرجع.',
+    definitionEn: 'Leave-one-out divergence impact on downstream continuation over horizon m: D_KL(P_full || P_{\\i}), serving as the diagnostic reference judge.',
     originPaperId: 'rahnema_2026',
     keyResearchers: ['Mohammadreza Rahnema'],
     connectedConcepts: ['intervention_mismatch', 'surrogate_distillation'],
-    supportedFindings: ['F1', 'F2', 'F4a', 'F7', 'F8']
+    supportedFindings: ['X2-v4.5', 'G-25M', 'GroupJudge']
   },
   {
     id: 'pyramidal_funneling',
@@ -287,18 +287,18 @@ export const IMOZURU_CONCEPTS: ImozuruConceptNode[] = [
     originPaperId: 'cai_2024',
     keyResearchers: ['Yichi Zhang', 'Wen Xiao', 'Junjie Hu'],
     connectedConcepts: ['heavy_hitters', 'future_kl_divergence'],
-    supportedFindings: ['F1', 'F9']
+    supportedFindings: ['G-25M']
   },
   {
     id: 'surrogate_distillation',
-    termEn: 'Amortized Prefill Surrogate',
-    termFa: 'تقریب‌گر یادگیرنده تک‌گذره در پیش‌تکمیل',
+    termEn: 'Surrogate Audit & Measurement Positioning (§7.4)',
+    termFa: 'ممیزی تقریب‌گر یادگیرنده و نقش ابزار اندازه‌گیری',
     category: 'causal_theory',
-    definitionFa: 'مدل یادگیرنده سبک (مانند BiLSTM یا MLP بین‌لایه‌ای) که در مرحله پیش‌تکمیل با یک گذر O(N) اهمیت علّی توکن‌ها را بدون نیاز به تولید آینده پیش‌بینی می‌کند.',
-    definitionEn: 'A lightweight neural probe predicting future token utility in a single O(N) prefill pass without rollout execution.',
+    definitionFa: 'آزمون ۵۶ پرسش نشان داد قاعده ساده تازگی (۰.۹۵۵) از BiGRU (۰.۹۴۶)، MLP (۰.۹۳۴) و GBM (۰.۸۷۲) برتر است؛ از این رو Future-KL به‌عنوان ابزار اندازه‌گیری و توصیف رفتار ۲۵ روش تثبیت شد.',
+    definitionEn: 'Audit on 56 prompts showed recency (0.955) outperforms BiGRU (0.946), MLP (0.934), and GBM (0.872), anchoring Future-KL as a measurement & characterization instrument.',
     originPaperId: 'rahnema_2026',
     keyResearchers: ['Mohammadreza Rahnema'],
     connectedConcepts: ['future_kl_divergence'],
-    supportedFindings: ['F9', 'RQ4']
+    supportedFindings: ['Surr-v4.5', 'RQ4']
   }
 ];

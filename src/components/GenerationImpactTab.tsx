@@ -7,6 +7,8 @@ import {
   GenerationEvaluationResult
 } from '../types';
 import { runTextGenerationEvaluation, SimulationParams } from '../utils/generationEngine';
+import { runFullOptimizedKvSimulation } from '../utils/futureKlEngine';
+import { KV_METHODS_REGISTRY } from '../data/benchmarkSuite';
 import { 
   Sparkles, 
   Play, 
@@ -87,14 +89,11 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
   const [heatmapMetric, setHeatmapMetric] = useState<'attention_alpha' | 'entropy' | 'value_norm'>('attention_alpha');
   const [selectedHeatmapLayer, setSelectedHeatmapLayer] = useState<number>(0);
 
-  // Available methods for comparison
-  const availableMethods = [
-    { id: 'idea6_oracle_evict', name: isFa ? 'اوراکل Future-KL (ایده ۶ - علّی)' : 'Future-KL Oracle (Idea 6 - Causal)' },
-    { id: 'h2o', name: isFa ? 'روش H2O (اتنشن تجمعی)' : 'H2O (Cumulative Heavy Hitter)' },
-    { id: 'streaming_llm', name: isFa ? 'روش StreamingLLM (سینک + پنجره محلی)' : 'StreamingLLM (Sinks + Window)' },
-    { id: 'snapkv', name: isFa ? 'روش SnapKV (پنجره مشاهده)' : 'SnapKV (Observation Window)' },
-    { id: 'random', name: isFa ? 'تخلیه تصادفی (Random Eviction)' : 'Random Eviction Baseline' }
-  ];
+  // All 25 methods + 2 Future-KL Judge modes
+  const availableMethods = useMemo(
+    () => KV_METHODS_REGISTRY.map((m) => ({ id: m.id, name: m.name })),
+    []
+  );
 
   // Run generation simulation
   const simulationParams: SimulationParams = useMemo(() => ({
@@ -105,6 +104,29 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
     temperature,
     sinkCount
   }), [activePrompt, activeModel, budgetPercent, mHorizon, temperature, sinkCount]);
+
+  const optimizedTelemetryOut = useMemo(() => {
+    return runFullOptimizedKvSimulation(
+      activePrompt,
+      'evict',
+      'kl',
+      'max',
+      mHorizon,
+      budgetPercent,
+      sinkCount,
+      activeModel,
+      temperature
+    );
+  }, [activePrompt, activeModel, mHorizon, budgetPercent, sinkCount, temperature]);
+
+  const activeTelemetryToken = useMemo(() => {
+    const simTokens = optimizedTelemetryOut.simulation.tokens;
+    if (simTokens.length === 0) return null;
+    if (inspectedToken && inspectedToken.id < simTokens.length) {
+      return simTokens[inspectedToken.id];
+    }
+    return simTokens.find((t) => t.isEvidence) || simTokens[Math.floor(simTokens.length / 2)];
+  }, [optimizedTelemetryOut, inspectedToken]);
 
   const evaluationResults = useMemo(() => {
     return runTextGenerationEvaluation(
@@ -773,58 +795,77 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
             </p>
           </div>
           <div className="text-right text-xs font-mono text-slate-400 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800">
-            <div>Active Token: <strong className="text-indigo-300">#{inspectedToken?.id || 12}</strong></div>
-            <div className="text-[10px] text-emerald-400">Selected via Scrubber / Click</div>
+            <div>
+              Active Token:{' '}
+              <strong className="text-indigo-300">
+                #{activeTelemetryToken?.id ?? 0} &quot;{activeTelemetryToken?.text ?? ''}&quot;
+              </strong>
+            </div>
+            <div className="text-[10px] text-emerald-400">
+              {isFa ? 'محاسبه‌شده از بافرهای cache_k / cache_v' : 'Live from cache_k / cache_v tensors'}
+            </div>
           </div>
         </div>
 
-        {/* 5-Column Core Feature Breakdown Grid with Exact User Examples */}
+        {/* 5-Column Core Feature Breakdown Grid driven by optimizedKvCacheEngine */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           {/* 1. Alpha Statistics */}
           <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-indigo-300 font-mono">1. \u03b1_i: {isFa ? 'میانگین جرم توجه' : 'Mean Attention'}</span>
+              <span className="text-xs font-bold text-indigo-300 font-mono">1. α_i: {isFa ? 'میانگین جرم توجه' : 'Mean Attention'}</span>
               <span className="text-[10px] bg-indigo-500/20 text-indigo-200 px-1.5 py-0.5 rounded font-mono">x_i[0]</span>
             </div>
             <div className="space-y-1 text-[11px] font-mono text-slate-300 bg-slate-900/60 p-2 rounded-lg border border-slate-800">
-              <div className="text-indigo-300 font-semibold">Ex (4 heads):</div>
-              <div>[0.2, 0.4, 0.1, 0.3]</div>
-              <div className="text-emerald-400 font-bold">\u03b1_i = (0.2+0.4+0.1+0.3)/4 = 0.25</div>
+              <div className="text-indigo-300 font-semibold">
+                {isFa ? 'توکن جاری:' : 'Current Token:'} &quot;{activeTelemetryToken?.text ?? 'tok'}&quot;
+              </div>
+              <div>
+                max_α = {(activeTelemetryToken?.stateFeatures?.alphaMax ?? 0).toFixed(4)}
+              </div>
+              <div className="text-emerald-400 font-bold">
+                α_i = {(activeTelemetryToken?.stateFeatures?.alphaMean ?? 0).toFixed(4)}
+              </div>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              {isFa ? 'تفسیر: توکنی که توجه زیادی می‌گیرد، احتمالاً مهم است.' : 'Interpretation: High attention mass indicates token importance.'}
+              {isFa ? 'تفسیر: میانگین جرم توجه دریافتی در لایه‌ها و سرهای cache_k.' : 'Interpretation: Mean incoming attention mass across simulated cache_k heads.'}
             </p>
           </div>
 
           {/* 2. Value Vector Norm */}
           <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-300 font-mono">2. ||v_i||_2: {isFa ? 'نرم بردار مقدار' : 'Value Norm'}</span>
+              <span className="text-xs font-bold text-emerald-300 font-mono">2. ||v_i||₂: {isFa ? 'نرم بردار مقدار' : 'Value Norm'}</span>
               <span className="text-[10px] bg-emerald-500/20 text-emerald-200 px-1.5 py-0.5 rounded font-mono">x_i[1]</span>
             </div>
             <div className="space-y-1 text-[11px] font-mono text-slate-300 bg-slate-900/60 p-2 rounded-lg border border-slate-800">
-              <div className="text-emerald-300 font-semibold">Ex vector:</div>
-              <div>v_i = (3, 4)</div>
-              <div className="text-emerald-400 font-bold">||v||_2 = \u221a(9 + 16) = 5</div>
+              <div className="text-emerald-300 font-semibold">cache_v[slot={activeTelemetryToken?.id ?? 0}]:</div>
+              <div>dim = {optimizedTelemetryOut.simulation.cacheTelemetry?.headDim ?? 128}</div>
+              <div className="text-emerald-400 font-bold">
+                ||v_i||₂ = {(activeTelemetryToken?.stateFeatures?.valueNorm ?? 0).toFixed(3)}
+              </div>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              {isFa ? 'تفسیر: مقدار بزرگ‌تر = اطلاعات بیشتر در بردار مقدار.' : 'Interpretation: Larger vector magnitude = more embedded information.'}
+              {isFa ? 'تفسیر: نرم L2 بردار مقدار در cache_v؛ سنجش بار اطلاعاتی.' : 'Interpretation: L2 norm of cache_v vector; larger magnitude carries stronger signal.'}
             </p>
           </div>
 
           {/* 3. Head Variance */}
           <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-violet-300 font-mono">3. \u03c3_i: {isFa ? 'واریانس توجه' : 'Head Variance'}</span>
+              <span className="text-xs font-bold text-violet-300 font-mono">3. σ_i: {isFa ? 'واریانس سرها' : 'Head Variance'}</span>
               <span className="text-[10px] bg-violet-500/20 text-violet-200 px-1.5 py-0.5 rounded font-mono">x_i[2]</span>
             </div>
             <div className="space-y-1 text-[11px] font-mono text-slate-300 bg-slate-900/60 p-2 rounded-lg border border-slate-800">
-              <div className="text-violet-300 font-semibold">Ex dispersion:</div>
-              <div>Head 1: 0.9 | Head 2: 0.1</div>
-              <div className="text-violet-400 font-bold">\u03c3_i = High Variance</div>
+              <div className="text-violet-300 font-semibold">
+                {activeModel.numAttentionHeads} Q-Heads:
+              </div>
+              <div>GQA {optimizedTelemetryOut.simulation.cacheTelemetry?.gqaGroupSize ?? 1}:1</div>
+              <div className="text-violet-400 font-bold">
+                σ_i = {(activeTelemetryToken?.stateFeatures?.headVariance ?? 0).toFixed(4)}
+              </div>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              {isFa ? 'تفسیر: واریانس بالا = توجه تخصصی (فقط بعضی سرها به آن اهمیت می‌دهند).' : 'Interpretation: High variance = specialized attention (selective head interest).'}
+              {isFa ? 'تفسیر: پراکندگی توجه میان سرها؛ σ بالا نشانگر سرهای تخصصی است.' : 'Interpretation: Cross-head dispersion; high σ_i reveals specialized retrieval heads.'}
             </p>
           </div>
 
@@ -835,12 +876,16 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
               <span className="text-[10px] bg-amber-500/20 text-amber-200 px-1.5 py-0.5 rounded font-mono">x_i[3]</span>
             </div>
             <div className="space-y-1 text-[11px] font-mono text-slate-300 bg-slate-900/60 p-2 rounded-lg border border-slate-800">
-              <div className="text-amber-300 font-semibold">64 recent queries:</div>
-              <div>Weighted Entropy calc</div>
-              <div className="text-amber-400 font-bold">H_i \u2248 1.84 nats</div>
+              <div className="text-amber-300 font-semibold">
+                {isFa ? 'آنتروپی کوئری‌ها:' : 'Query Entropy:'}
+              </div>
+              <div>D_KL = {(activeTelemetryToken?.divergenceSum ?? 0).toFixed(4)}</div>
+              <div className="text-amber-400 font-bold">
+                H_i ≈ {(activeTelemetryToken?.stateFeatures?.recentEntropy ?? 0).toFixed(3)} bits
+              </div>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              {isFa ? 'تفسیر: H پایین = پرسش‌های متمرکز؛ H بالا = پرسش‌های پراکنده.' : 'Interpretation: Low H = focused queries; High H = scattered queries.'}
+              {isFa ? 'تفسیر: H پایین = تمرکز بالا؛ H بالا = توزیع پراکنده توجه.' : 'Interpretation: Low H = focused attention; High H = diffuse attention uncertainty.'}
             </p>
           </div>
 
@@ -851,12 +896,18 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
               <span className="text-[10px] bg-cyan-500/20 text-cyan-200 px-1.5 py-0.5 rounded font-mono">x_i[4]</span>
             </div>
             <div className="space-y-1 text-[11px] font-mono text-slate-300 bg-slate-900/60 p-2 rounded-lg border border-slate-800">
-              <div className="text-cyan-300 font-semibold">Ex index:</div>
-              <div>Position 50 of 100</div>
-              <div className="text-cyan-400 font-bold">pos_i = 50 / 100 = 0.5</div>
+              <div className="text-cyan-300 font-semibold">
+                {activeModel.positionalEncoding}:
+              </div>
+              <div>
+                idx {activeTelemetryToken?.id ?? 0} / {optimizedTelemetryOut.simulation.totalTokens}
+              </div>
+              <div className="text-cyan-400 font-bold">
+                pos_i = {(activeTelemetryToken?.stateFeatures?.relPos ?? 0).toFixed(3)}
+              </div>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              {isFa ? 'تفسیر: موقعیت نسبی توکن در جریان متن ورودی.' : 'Interpretation: Relative token position in prompt sequence.'}
+              {isFa ? 'تفسیر: موقعیت نسبی توکن در دنباله کش (اثر R² در X2).' : 'Interpretation: Normalized sequence position inside cache buffer.'}
             </p>
           </div>
         </div>
@@ -965,11 +1016,21 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
 
             <div className="grid grid-cols-4 sm:grid-cols-8 md:grid-cols-16 gap-2">
               {Array.from({ length: activeModel.numAttentionHeads }).map((_, hIdx) => {
-                // Generate deterministic pseudo-value based on layer & head index for visualization
-                const seed = (selectedHeatmapLayer + 1) * (hIdx + 3);
-                const rawVal = (Math.sin(seed) + 1) / 2; // 0 to 1
-                const val = heatmapMetric === 'entropy' ? (rawVal * 2.5 + 0.5).toFixed(2) : (rawVal * 0.85 + 0.15).toFixed(2);
-                const isSpecialized = rawVal > 0.75 || rawVal < 0.2;
+                const safeLayer = Math.min(selectedHeatmapLayer, Math.max(0, optimizedTelemetryOut.attentionTensorSummary.layerHeadEntropy.length - 1));
+                const entropyVal = optimizedTelemetryOut.attentionTensorSummary.layerHeadEntropy[safeLayer]?.[hIdx] ?? 1.5;
+                const sparsityVal = optimizedTelemetryOut.attentionTensorSummary.layerHeadSparsity[safeLayer]?.[hIdx] ?? 0.5;
+                const headImpVal = optimizedTelemetryOut.attentionTensorSummary.layerHeadImportance[hIdx] ?? 0.2;
+
+                const val =
+                  heatmapMetric === 'entropy'
+                    ? entropyVal.toFixed(2)
+                    : heatmapMetric === 'attention_alpha'
+                    ? Math.min(0.99, headImpVal * 2.5).toFixed(2)
+                    : (1 - sparsityVal * 0.55).toFixed(2);
+                const isSpecialized =
+                  heatmapMetric === 'entropy'
+                    ? entropyVal > 2.3 || entropyVal < 1.15
+                    : headImpVal > 0.14 || sparsityVal > 0.72;
 
                 return (
                   <div
@@ -979,7 +1040,7 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
                         ? 'border-amber-500/50 bg-amber-500/10 text-amber-300'
                         : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-indigo-500/50'
                     }`}
-                    title={`Layer ${selectedHeatmapLayer}, Head ${hIdx}: ${val} (${isSpecialized ? 'Specialized Head' : 'General Head'})`}
+                    title={`Layer ${safeLayer}, Head ${hIdx}: ${val} | H=${entropyVal.toFixed(2)} bits | Sparsity=${(sparsityVal * 100).toFixed(0)}%`}
                   >
                     <span className="text-[10px] font-mono text-slate-400">H{hIdx}</span>
                     <span className="text-xs font-mono font-bold mt-0.5">{val}</span>
@@ -1007,7 +1068,7 @@ export const GenerationImpactTab: React.FC<GenerationImpactTabProps> = ({
             </h3>
           </div>
           <span className="text-xs font-mono text-slate-400">
-            N = {maxTokens} tokens • Budget \u03b1 = {budgetPercent}%
+            N = {maxTokens} tokens • Budget α = {budgetPercent}%
           </span>
         </div>
 

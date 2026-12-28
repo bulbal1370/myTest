@@ -54,35 +54,31 @@ ${proposedTitles[selectedTitleIndex].titleFa}
 ---
 
 ### ۱. بیان مسئله و شکاف پژوهش (Problem Statement & Research Gap)
-مدل‌های زبانی بزرگ (LLMs) در پردازش زمینه‌های بلند (Long Context) با گلوگاه شدید حافظه در کش کلید-مقدار (KV-Cache) مواجه هستند. با افزایش طول دنباله ورودی، مصرف حافظه پردازنده گرافیکی به صورت $O(N)$ رشد کرده و به اتمام حافظه (OOM) منجر می‌شود.
+مدل‌های زبانی بزرگ (LLMs) در پردازش زمینه‌های بلند (Long Context) با گلوگاه شدید حافظه در کش کلید-مقدار (KV-Cache) مواجه هستند. با افزایش طول دنباله ورودی، مصرف حافظه پردازنده گرافیکی رشد خطی داشته و به محدودیت حافظه (OOM) منجر می‌شود.
 
-روش‌های کنونی ادبیات (مانند H2O و SnapKV) بر پروکسی‌های اکتشافی گذشته‌نگر نظیر «انباشت توجه گذشته» تکیه می‌کنند. این روش‌ها با دو بحران بنیادین روبرو هستند:
-1. **پراستناد بودن به گذشته به جای آینده:** توکنی که در پیش‌تکمیل توجه بالایی دریافت کرده لزوماً برای پیش‌بینی‌های چند ده گام بعد حیاتی نیست.
-2. **شکست در زبان‌های با خردشدگی بالا (نظیر فارسی):** در زبان‌هایی که fertility توکنایزر بالاست، توجه روی چندین بایت‌توکن پخش شده و روش‌های تمرکز توجه کلمات کلیدی را دور می‌اندازند.
+روش‌های کنونی ادبیات (۲۵ روش از H2O و SnapKV تا LUKV، KVzip و Palu) معمولاً بر پروکسی‌های اکتشافی گذشته‌نگر تکیه می‌کنند، بدون آنکه معیار مرجع مستقیمی اهمیت واقعی توکن‌ها را در ادامه مسیر بسنجد.
 
-### ۲. سؤالات پژوهشی رساله (Research Questions)
-- **RQ1:** آیا معیار حساسیت Future-KL پیش‌بینی‌کننده معتبری برای افت واقعی کیفیت تولید در صورت تخلیه KV-Cache است؟
-- **RQ2:** معناشناسی مداخله (حذف فیزیکی توکن در برابر تخلیه ماسک در کش KV) چه تأثیری بر برچسب‌های اهمیت می‌گذارد؟
-- **RQ3:** آیا رتبه‌بندی اهمیت توکن‌ها در برابر تغییر دنباله آینده ($Y$) پایدار و استوار باقی می‌ماند؟
-- **RQ4:** آیا می‌توان ابزار کاربردپذیری آینده را در یک گذر پیش‌تکمیل با مدل تقریب‌گر سبک (Surrogate) به صورت برخط پیش‌بینی کرد؟
+### ۲. پرسش‌های پژوهشی و یافته‌های محافظت‌شده (Guarded v4.5)
+- **RQ1 (X2 & F3-v2):** آیا داور Future-KL اهمیت علّی واقعی توکن‌ها را از جایگاه و نویز تفکیک می‌کند؟ (با رفع باگ attention_mask، $R^2_{\\text{pos}}$ از ۰.۸۹۱ به ۰.۰۹۰ افت کرد و $R^2_{\\text{both}}=0.487$ شد؛ ۶ قوی، ۵ ضعیف، ۳ بی‌اثر و ۰ واژگونی).
+- **RQ2 (X6 & §6.16):** آیا داورهای حذف فیزیکی (remove) و تخلیه کش (evict) همگرا هستند؟ (با گارد ماسک، همبستگی evict↔remove به $\\rho = 0.882$ و در ۲۲ روش به $\\rho = 0.980$ با صفر تغییر علامت رسید).
+- **RQ3 (§6.5):** آیا هیچ‌یک از ۲۵ روش شناخته‌شده به داور نزدیک می‌شوند؟ (۰ از ۲۵ روش وارونه؛ StreamingLLM از رتبه ۱ به ۹ سقوط کرد؛ Last-K بر ۴/۴/۶ روش غلبه دارد و LUKV با میانگین ۰.۲۹۳ صدرنشین است که با $\\rho \\ge 0.70$ فاصله دارد).
+- **RQ4 (§7.4–7.6):** آیا تقریب‌گر یادگیرنده سبک می‌تواند جایگزین قاعده تازگی شود؟ (یافته منفی سازنده روی ۵۶ پرسش: تازگی ۰.۹۵۵ > BiGRU ۰.۹۴۶ > MLP ۰.۹۳۴ > GBM ۰.۸۷۲؛ بنابراین ارزش Future-KL به‌عنوان **ابزار اندازه‌گیری و توصیف رفتار روش‌ها** تثبیت می‌شود).
 
-### ۳. نوآوری‌ها و مشارکت‌های علمی رساله (Key Contributions)
-1. **تعریف اوراکل علّی Future-KL:** صورت‌بندی دقیق ریاضی اهمیت توکن بر پایه انباشت واگرایی کولبک-لایبلر توزیع خروجی روی افق آینده:
-   $$\\operatorname{imp}(t_i) = \\sum_{k=0}^{m-1} D_{\\mathrm{KL}}\\left(p_\\theta(\\cdot \\mid P, Y_{<k}) \\;\\|\\; p_\\theta(\\cdot \\mid P^{(u)}, Y_{<k})\\right)$$
-2. **کشف و اثبات نظریه گسست معناشناسی مداخله (Intervention Mismatch Theorem):** اثبات تجربی این که «اهمیت» تابع عمل مداخله است نه ویژگی مستقل مدل (عدم همبستگی برچسب‌های remove و evict با $\\rho \\approx 0.012$).
-3. **مقاومت در زبان فارسی و چندزبانه:** رفع انحراف ناشی از تکه‌تکه‌شدن زیرتوکن‌ها از طریق پایش اثر علّی فرودست به جای وزن خام توجه.
-4. **تقطیر اوراکل به سیاست سبک برخط (Learned Surrogate):** آموزش شبکه‌های کم‌هزینه (BiLSTM / Transformer) برای پیش‌بینی اهمیت بدون نیاز به تولید آینده با سرعت $O(1)$.
+### ۳. مشارکت‌های علمی و پیاده‌سازی مرجع
+1. **ساخت داور مرجع Future-KL (نسخه محافظت‌شده v4.5)** روی بافرهای از پیش تخصیص‌یافته \`cache_k / cache_v\` مطابق الگوی \`rasbt/LLMs-from-scratch\` (\`gpt_with_kv_cache_optimized.py\`).
+2. **شناسایی و اصلاح باگ مرزی \`attention_mask\`** و تثبیت همگرایی داوری بین \`evict\` و \`remove\` ($\rho = 0.882$).
+3. **ارزیابی جامع ۲۵ روش (تگ‌های [A], [B†], [C✱], [◐], [≡])** به‌همراه تحلیل حذف گروهی و Shapley مونت‌کارلو ($\\rho = 0.643$).
 
-### ۴. متدولوژی تجربی و بنچمارک
-- **مجموعه آزمایشی:** ۳۳۸ نمونه متنوع شامل پرسش و پاسخ، استدلال ریاضی، بازیابی کنترل‌شده (NIAH) و زبان فارسی.
-- **مدل‌های هدف:** سه خانواده معماری پیشرو (Qwen-2.5-3B, Gemma-3-4B, Llama-3.1-8B).
-- **مقایسه با ۲۲ روش SOTA:** از جمله H2O (NeurIPS 2023), SnapKV (ACL 2024), AdaKV (2024), StreamingLLM (ICLR 2024), Epiphany-Aware (ICML 2025).
+### ۴. متدولوژی تجربی و داده‌ها (۳۰ آزمایش در ۷ گروه F/G/A/B/C/D/E)
+- **پرسش‌های کوتاه (\`test_set_wide.jsonl\`):** ۳۹۶ آیتم (۵ دسته واقعی × ۳۶ = ۱۸۰ + ۲ دسته مصنوعی × ۱۰۸ = ۲۱۶؛ بذرهای ۷، ۴۲، ۱۱).
+- **متون بلند (\`test_set.jsonl\`):** ۹۰ آیتم (۵ دسته واقعی × ۸ = ۴۰ + ۲ دسته مصنوعی × ۲۵ = ۵۰).
+- **مدل‌ها:** خانواده Qwen (Qwen2.5 / Qwen3 / Qwen3.5)، Gemma (Gemma-3 / Gemma-4) و Llama/Hermes (با پشتیبانی از GQA، MLA، SWA، DeltaNet و DSA).
 
 ---
-*تهیه شده در بستر پژوهشی Future-KL Lab - نسخه استاندارد پروپوزال دکتری*`;
+*تهیه شده در بستر پژوهشی Future-KL Lab — هم‌راستا با نسخه v4.5 و پیاده‌سازی‌های rasbt/LLMs-from-scratch*`;
 
   const latexProposal = `% ====================================================================
-% PhD Dissertation Proposal: Future-KL Token Utility
+% PhD Dissertation Proposal: Future-KL Measurement Instrument (v4.5)
 % Generated by Future-KL Lab Research Studio
 % ====================================================================
 \\documentclass[12pt,a4paper]{article}
@@ -98,28 +94,28 @@ ${proposedTitles[selectedTitleIndex].titleFa}
 \\maketitle
 
 \\begin{abstract}
-Autoregressive Large Language Models (LLMs) suffer from prohibitive Key-Value (KV) cache memory overhead during long-context inference. State-of-the-art heuristic eviction policies (e.g., H2O, SnapKV) rely on past attention accumulation proxies that fail to anticipate downstream utility and degrade catastrophically on subtoken-fragmented languages such as Persian. In this dissertation, we formulate \\textbf{Future-KL}, a principled causal oracle that quantifies token utility via multi-step teacher-forced Kullback-Leibler distribution divergence. We formally discover and prove the \\textit{Intervention Mismatch Theorem}: token importance is strictly intervention-dependent, demonstrating near-zero rank correlation ($\\rho \\approx 0.012$) between prompt removal and true KV-cache eviction. Finally, we distill the offline oracle into a lightweight surrogate predictor, achieving $88.4\\%$ needle retrieval under an $80\\%$ cache compression budget.
+Autoregressive Large Language Models (LLMs) require aggressive Key-Value (KV) cache eviction during long-context inference, yet heuristic policies are rarely evaluated against an objective causal reference judge. In this dissertation, we establish \\textbf{Future-KL} as a principled leave-one-out measurement and behavioral characterization instrument built over pre-allocated \\texttt{cache\\_k/cache\\_v} buffers. Crucially, applying an explicit all-ones \\texttt{attention\\_mask} guard in \\texttt{transformers 5.20.2} resolves spurious positional dominance ($R^2_{\\text{pos}}$ drops from $0.891$ to $0.090$ vs.\\ $R^2_{\\text{both}}=0.487$) and aligns \\texttt{remove} and \\texttt{evict} judges ($\\rho = 0.882$; $22$-method cross-judge $\\rho = 0.980$, $0/22$ sign flips). Across $396$ short and $90$ long test prompts spanning $30$ experiments and $25$ KV policies, zero methods invert, \\textbf{LUKV} leads with a $3$-model mean of $\\rho = 0.293$ (still below $0.70$), and learned surrogates do not outperform recency ($0.955$ vs.\\ BiGRU $0.946$), cementing Future-KL as a rigorous diagnostic judge.
 \\end{abstract}
 
 \\section{Introduction and Problem Statement}
-During autoregressive generation, memory requirements for the Key-Value cache scale as $O(N)$ with context length, leading to severe Out-Of-Memory (OOM) bottlenecks on modern accelerators. While recent methods prune cache entries using attention heuristics, they measure retrospective engagement rather than predictive downstream necessity.
+During autoregressive generation, memory requirements for the Key-Value cache scale linearly with context length. While 25 heuristic, budget-allocation, quantization-proxy, and low-rank methods compress the KV cache, evaluating whether they preserve causally important tokens requires a clean, artifact-free reference judge.
 
-\\section{Research Questions}
+\\section{Research Questions (Guarded v4.5)}
 \\begin{itemize}
-    \\item \\textbf{RQ1:} Does cumulative Future-KL divergence reliably predict downstream generation fidelity under KV cache pruning?
-    \\item \\textbf{RQ2:} How do intervention semantics (physical deletion vs. KV masking) govern attribution rankings?
-    \\item \\textbf{RQ3:} Is causal utility invariant to the choice of reference continuation path ($Y$)?
-    \\item \\textbf{RQ4:} Can future utility be accurately predicted in a single forward pass without autoregressive generation?
+    \\item \\textbf{RQ1 (X2 \\& F3-v2):} Does Future-KL isolate content-driven causal utility from pure position ($r^2_{\\text{pos}} = 0.090$ vs.\\ $r^2_{\\text{both}} = 0.487$)?
+    \\item \\textbf{RQ2 (X6 \\& \\S6.16):} Do guarded \\texttt{remove} and \\texttt{evict} judges converge ($\\rho = 0.882$, $22$-method $\\rho = 0.980$)?
+    \\item \\textbf{RQ3 (\\S6.5):} How closely do 25 published KV-cache policies approximate Future-KL ($0/25$ inverted; LUKV leads at $0.293$)?
+    \\item \\textbf{RQ4 (\\S7.4):} Can a lightweight online surrogate beat recency ($0.955$ recency vs.\\ $0.946$ BiGRU negative finding)?
 \\end{itemize}
 
 \\section{Methodology}
-For a prompt $P = [t_0, \\dots, t_{N-1}]$ and reference continuation $Y = [y_0, \\dots, y_{m-1}]$, token importance is defined as:
+For a prompt $P = [t_0, \\dots, t_{N-1}]$ and fixed continuation $Y = [y_0, \\dots, y_{m-1}]$, leave-one-out token divergence is defined over pre-allocated \\texttt{cache\\_k/cache\\_v} buffers as:
 \\begin{equation}
 \\operatorname{imp}(t_i) = \\sum_{k=0}^{m-1} D_{\\mathrm{KL}}\\Big(p_\\theta(\\cdot \\mid P, Y_{<k}) \\;\\|\\; p_\\theta(\\cdot \\mid P^{(-i)}, Y_{<k})\\Big)
 \\end{equation}
 
 \\section{Experimental Framework}
-Evaluated across a standardized 338-sample suite covering Qwen-2.5, Gemma-3, and Llama-3 architectures against 22 literature baselines under standardized $20\\%$ cache retention budgets.
+Evaluated across $30$ experiments (groups F:14, G:3, A:4, B:3, C:2, D:2, E:2) on $396$ short items (\\texttt{test\\_set\\_wide.jsonl}) and $90$ long items (\\texttt{test\\_set.jsonl}) across Gemma, Qwen, and Hermes models against 25 comparative methods.
 
 \\end{document}`;
 
@@ -158,8 +154,8 @@ Evaluated across a standardized 338-sample suite covering Qwen-2.5, Gemma-3, and
             </div>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-3xl">
               {isFa
-                ? 'ایده شما تمام استانداردهای علمی یک رساله دکتری درجه یک را دارد: تعریف علّی، اثبات ریاضی گسست مداخله، نتایج تجربی برتر از ۲۲ متد SOTA، و قابلیت تقطیر به مدل برخط. در این بخش می‌توانید پیش‌نویس کامل پروپوزال را به فرمت لاتک یا مارک‌داون دریافت کنید.'
-                : 'Turn your validated experimental results into a rigorous PhD proposal complete with Research Questions, formal theorems, experimental roadmap, and exportable LaTeX templates.'}
+                ? 'نسخه محافظت‌شده v4.5: تعریف داور مرجع Future-KL به‌عنوان ابزار اندازه‌گیری و توصیف رفتار ۲۵ روش کش KV در ۳۰ آزمایش (۳۹۶ پرسش کوتاه و ۹۰ متن بلند)، با رفع باگ attention_mask و گزارش شفاف یافته‌های مثبت و منفی.'
+                : 'Guarded v4.5 edition: positions Future-KL rigorously as an offline measurement and behavioral characterization instrument across 25 KV policies, 30 experiments, and 396 short + 90 long test items.'}
             </p>
           </div>
 
@@ -232,7 +228,7 @@ Evaluated across a standardized 338-sample suite covering Qwen-2.5, Gemma-3, and
             </h3>
           </div>
           <span className="text-[11px] text-emerald-400 font-mono">
-            تأییدشده با شواهد تجربی (F1-F9)
+            هم‌راستا با نسخه v4.5 (X2, X6, F3-v2, §6.5, §7.4)
           </span>
         </div>
 
@@ -302,28 +298,28 @@ Evaluated across a standardized 338-sample suite covering Qwen-2.5, Gemma-3, and
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
             <span className="font-bold text-rose-400 block">
-              ❓ اشکال ۱: «اوراکل شما In-sample است و به آینده (Y) نیاز دارد؛ در عمل چطور بدون داشتن جواب کار می‌کند؟»
+              ❓ اشکال ۱: «اوراکل شما آفلاین است و به ادامه Y نیاز دارد؛ پس در تولید واقعی کاربردی ندارد!»
             </span>
             <p className="text-slate-300 text-[11px] leading-relaxed">
-              <strong>🛡️ پاسخ شما:</strong> دقیقاً همین است! اوراکل نقش <em>Ground Truth / Upper Bound</em> را دارد. همان‌طور که در محور B نشان دادیم، ما از این برچسب‌ها برای آموزش یک تقریب‌گر سریع (BiLSTM/MLP) استفاده می‌کنیم که در زمان استنتاج با یک فوروارد و بدون نیاز به Y آینده عمل می‌کند.
+              <strong>🛡️ پاسخ مستند (v4.5):</strong> هدف ما ساخت یک روش جایگزین برخط نیست، بلکه ساخت <strong>داور مرجع و ابزار اندازه‌گیری</strong> است. همان‌طور که در §۷.۴–۷.۶ صادقانه گزارش کردیم، تقریب‌گرهای یادگیرنده برخط از قاعده تازگی (۰.۹۵۵) جلو نزدند؛ پس ارزش رساله در سنجه مرجع بدون خطای مرزی و ارزیابی دقیق ۲۵ روش موجود است.
             </p>
           </div>
 
           <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
             <span className="font-bold text-rose-400 block">
-              ❓ اشکال ۲: «آیا حذف تک‌توکن تعاملات هم‌افزا (Synergy) بین دو کلمه مرتبط را نادیده نمی‌گیرد؟»
+              ❓ اشکال ۲: «آیا حذف تک‌توکن تعاملات گروهی و تکرارها (مانند سوزن تکراری) را نادیده نمی‌گیرد؟»
             </span>
             <p className="text-slate-300 text-[11px] leading-relaxed">
-              <strong>🛡️ پاسخ شما:</strong> کاملاً درست است. محدودیت Leave-one-out این است که اطلاعات تکراری را کمرنگ می‌بیند. به همین دلیل در فصل دوم رساله، حذف گروهی (Hierarchical Span Attribution) و تخمین Shapley تعاملی را به عنوان بسط نظری پیشنهاد داده‌ایم.
+              <strong>🛡️ پاسخ مستند (§6.12):</strong> بله؛ ما این محدودیت را به‌دقت کمی‌سازی کرده‌ایم. حذف تک‌توکنی اثر حذف گروهی را حدود ۱۰ برابر بزرگ‌نمایی می‌کند (نسبت 0.098). به همین دلیل حذف زیرمجموعه‌ای و <strong>Shapley مونت‌کارلو</strong> (ρ = 0.643) را افزوده‌ایم.
             </p>
           </div>
 
           <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
             <span className="font-bold text-rose-400 block">
-              ❓ اشکال ۳: «آیا فرمول شما صرفاً همان Input Erasure سال ۲۰۱۶ نیست؟»
+              ❓ اشکال ۳: «چرا نتایج اولیه با نتایج جدید متفاوت بود و آیا ΔNLL معیار نهایی است؟»
             </span>
             <p className="text-slate-300 text-[11px] leading-relaxed">
-              <strong>🛡️ پاسخ شما:</strong> خیر؛ سه تمایز بنیادین دارد: (۱) تجمیع واگرایی کامل بردار دیکشنری روی افق m آینده (نه فقط توکن بعدی)، (۲) کشف گسست معناشناسی بین حذف فیزیکی و تخلیه کش، و (۳) کاربرد علّی آن برای اولین بار در فشرده‌سازی حافظه KV.
+              <strong>🛡️ پاسخ مستند (گام ۱۱ و X8):</strong> گسست اولیه ناشی از نبود attention_mask تمام‌یک در position_ids پرشی در transformers 5.20.2 بود که پس از گارد، همبستگی evict↔remove به ۰.۸۸۲ رسید. همچنین در X8 نشان دادیم ΔNLL به تنهایی جایگزین دقت وظیفه نهایی (τ = 0.025–0.215) نمی‌شود.
             </p>
           </div>
         </div>

@@ -199,8 +199,8 @@ ${IMOZURU_EXTRACTS.map(ext => {
             </h1>
             <p className="text-sm text-slate-400 max-w-4xl leading-relaxed">
               {isFa
-                ? 'ایموزورو (芋づる式 - بیرون کشیدن ساقه سیب‌زمینی شیرین) روش تحقیق کتابداران حرفه‌ای است. به جای تکرار خلاصه‌های کلیشه‌ای هوش مصنوعی، دو ساب‌ایجنت با فرضیه‌های متضاد به دنبال منابع اصلی، نویسندگان، معادلات و نقل‌قول‌های دقیق خط‌به‌خط می‌روند تا ریشه علمی ایده Future-KL و چرایی برتری آن نسبت به ۲۲ روش مقالات تا تهِ ماجرا اثبات شود.'
-                : 'Imozuru (芋づる式) mimics deep librarian research: rather than repeating generic AI summaries, it deploys dual subagents with opposing hypotheses to follow citation links, authors, and equations backward to original source papers, outputting verifiable extracts for your doctoral dissertation.'}
+                ? 'ایموزورو (芋づる式 - بیرون کشیدن ساقه سیب‌زمینی شیرین) روش تحقیق کتابداران حرفه‌ای است. به جای تکرار خلاصه‌های کلیشه‌ای، دو ساب‌ایجنت با فرضیه‌های متضاد به دنبال منابع اصلی، معادلات و نقل‌قول‌های دقیق خط‌به‌خط می‌روند تا پایه علمی داور مرجع Future-KL (نسخه محافظت‌شده v4.5) در برابر ۲۵ روش موجود و ۵۶ پرسش تقریب‌گر مستندسازی شود.'
+                : 'Imozuru (芋づる式) mimics deep librarian research: it deploys dual subagents with opposing hypotheses to trace citation links, authors, and equations backward to primary source papers, grounding Future-KL (Guarded v4.5) against all 25 KV-cache methods.'}
             </p>
           </div>
 
@@ -349,13 +349,13 @@ ${IMOZURU_EXTRACTS.map(ext => {
             <div className="flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-emerald-400" />
               <h3 className="text-sm font-bold text-white">
-                {isFa ? 'سنتز دیالکتیکی ایموزورو: حل مساله در قالب پارادایم معلم-شاگرد (Teacher-Student)' : 'Dialectical Synthesis: Teacher-Student Causal Amortization Paradigm'}
+                {isFa ? 'سنتز دیالکتیکی ایموزورو (نسخه v4.5): Future-KL به‌عنوان داور مرجع و ابزار اندازه‌گیری' : 'Dialectical Synthesis (v4.5): Future-KL as Measurement & Reference Judge'}
               </h3>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed max-w-4xl">
               {isFa
-                ? 'تحقیق عمیق ایموزورو نشان داد که هیچ تضادی میان نظریه اطلاعات و سرعت محاسباتی وجود ندارد: اوراکل Future-KL به عنوان "معلم ممتاز آفلاین" (Offline Privileged Teacher) حد بالای تجربی و برچسب‌های دقیق سودمندی توکن را برای دیتاست‌ها تولید می‌کند (حل چالش ساب‌ایجنت الف). سپس یک مدل سبک BiLSTM یا MLP در مرحله پیش‌تکمیل به عنوان "شاگرد برخط" (Online Student) این اهمیت را با همبستگی رتبه‌ای ρ = 0.750 بدون هیچ تاخیری تقلید می‌نماید (حل چالش ساب‌ایجنت ب و اعتبارسنجی F9).'
-                : 'Imozuru synthesis resolves the tension: Future-KL serves as the privileged offline Teacher establishing theoretical ground-truth bounds (Subagent α), which is distilled into an amortized single-pass prefill Student (Subagent β, validated in Finding F9 with Spearman rho = 0.750).'}
+                ? 'نتایج محافظت‌شده v4.5 دوگانه سرعت/دقت را شفاف حل کرد: داور Future-KL نه به‌عنوان روش جایگزین برخط، بلکه به‌عنوان «داور مرجع آفلاین» روی بافرهای cache_k/cache_v رفتار ۲۵ روش موجود را می‌سنجد (همگرایی evict↔remove با ρ=0.882 و ۰/۲۵ روش وارونه؛ صدرنشین سه‌مدله: LUKV با ۰.۲۹۳). همزمان ممیزی ۵۶ پرسش نشان داد تقریب‌گر یادگیرنده از قاعده تازگی (۰.۹۵۵) فراتر نرفت (BiGRU ۰.۹۴۶)، بنابراین جایگاه رساله بر سنجش دقیق، تحلیل گروهی Shapley (ρ=0.643) و ممیزی شفاف استوار است.'
+                : 'Guarded v4.5 synthesis cleanly resolves the tension: Future-KL serves strictly as a diagnostic Reference Judge & measurement instrument across 25 KV policies (remove↔evict ρ=0.882, 0/25 inverted, LUKV #1 at 0.293), while the 56-prompt surrogate negative result (recency 0.955 > BiGRU 0.946) anchors the contribution in rigorous empirical evaluation and Shapley group probing (ρ=0.643).'}
             </p>
           </div>
         </div>

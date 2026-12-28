@@ -277,7 +277,7 @@ export const PlaygroundTab: React.FC<PlaygroundTabProps> = ({
               onClick={onGoToComparativeBenchmark}
               className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 cursor-pointer transition-all border border-indigo-400/40"
             >
-              <span>{isFa ? 'مقایسه همین داده با ۲۲ روش مقالات (تب ۲)' : 'Compare on 22 SOTA Methods (Tab 2)'}</span>
+              <span>{isFa ? 'مقایسه همین داده با ۲۵ روش مقالات (تب ۲)' : 'Compare on 25 SOTA Methods (Tab 2)'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -799,7 +799,7 @@ export const PlaygroundTab: React.FC<PlaygroundTabProps> = ({
                 >
                   <p className="font-bold text-xs">{isFa ? 'حذف فیزیکی توکن (Remove)' : 'Prompt Token Deletion'}</p>
                   <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
-                    {isFa ? 'گسست مداخله (F3): همبستگی با کش ρ=0.012' : 'Intervention mismatch disconnect'}
+                    {isFa ? 'با گارد v4.5: همبستگی با evict برابر ρ=0.882 (۲۲ روش: ۰.۹۸۰)' : 'Guarded v4.5: evict↔remove ρ=0.882 (pre-guard was 0.012)'}
                   </p>
                 </button>
               </div>
@@ -884,6 +884,35 @@ export const PlaygroundTab: React.FC<PlaygroundTabProps> = ({
                 </span>
               </div>
             </div>
+
+            {simulationResult.cacheTelemetry && (
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/50 text-indigo-300 font-bold">
+                    gpt_with_kv_cache_optimized.py
+                  </span>
+                  <span className="text-slate-400">
+                    cache_k/v: <strong className="text-cyan-300">{simulationResult.cacheTelemetry.bufferShape}</strong>
+                  </span>
+                  <span className="text-slate-600">|</span>
+                  <span className="text-slate-400">
+                    ptr_cur: <strong className="text-emerald-300">{simulationResult.cacheTelemetry.prefillPtrPos} → {simulationResult.cacheTelemetry.decodeEndPtrPos}</strong>
+                  </span>
+                  <span className="text-slate-600">|</span>
+                  <span className="text-slate-400">
+                    shifts: <strong className="text-amber-300">{simulationResult.cacheTelemetry.shiftEvents}</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400">
+                    {(simulationResult.cacheTelemetry.retainedKvBytes / 1024).toFixed(1)} / {(simulationResult.cacheTelemetry.fullKvBytes / 1024).toFixed(1)} KB
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/40 text-emerald-300 font-bold">
+                    {simulationResult.cacheTelemetry.cachedSpeedupVsNoCache}× speedup
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Interactive Token Importance Map */}
@@ -967,38 +996,65 @@ export const PlaygroundTab: React.FC<PlaygroundTabProps> = ({
 
             {/* Selected Token Inspector Drawer */}
             {selectedToken && (
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-indigo-500/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono bg-indigo-900/60 text-indigo-300 px-2 py-0.5 rounded border border-indigo-700 text-xs font-bold">
-                      Token #{selectedToken.id}: "{selectedToken.text}"
-                    </span>
-                    <span className="text-slate-400">
-                      {selectedToken.isEvidence ? (isFa ? '🎯 توکن مدرک/سوزن' : '🎯 Evidence Needle') : selectedToken.isSink ? (isFa ? '★ توکن سینک' : '★ Sink') : (isFa ? 'توکن زمینه' : 'Background')}
-                    </span>
+              <div className="bg-slate-950 p-3.5 rounded-xl border border-indigo-500/50 space-y-3 text-xs">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono bg-indigo-900/60 text-indigo-300 px-2 py-0.5 rounded border border-indigo-700 text-xs font-bold">
+                        Token #{selectedToken.id}: "{selectedToken.text}"
+                      </span>
+                      <span className="text-slate-400">
+                        {selectedToken.isEvidence ? (isFa ? '🎯 توکن مدرک/سوزن' : '🎯 Evidence Needle') : selectedToken.isSink ? (isFa ? '★ توکن سینک' : '★ Sink') : (isFa ? 'توکن زمینه' : 'Background')}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {isFa ? 'مجموع واگرایی کل افق:' : 'Cumulative Divergence:'}{' '}
+                      <span className="font-mono font-bold text-white">{selectedToken.divergenceSum.toFixed(4)}</span> |{' '}
+                      {isFa ? 'امتیاز نرمال‌شده:' : 'Normalized Score:'}{' '}
+                      <span className="font-mono font-bold text-emerald-400">{selectedToken.normalizedImportance.toFixed(4)}</span>
+                    </p>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {isFa ? 'مجموع واگرایی کل افق:' : 'Cumulative Divergence:'}{' '}
-                    <span className="font-mono font-bold text-white">{selectedToken.divergenceSum.toFixed(4)}</span> |{' '}
-                    {isFa ? 'امتیاز نرمال‌شده:' : 'Normalized Score:'}{' '}
-                    <span className="font-mono font-bold text-emerald-400">{selectedToken.normalizedImportance.toFixed(4)}</span>
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                      selectedToken.isRetainedByMethod.idea6_oracle
+                        ? 'bg-emerald-950 text-emerald-300 border-emerald-500/50'
+                        : 'bg-slate-900 text-slate-400 border-slate-700'
+                    }`}>
+                      {selectedToken.isRetainedByMethod.idea6_oracle ? (isFa ? '✓ حفظ در حافظه' : '✓ Retained') : (isFa ? '✗ تخلیه شده' : '✗ Evicted')}
+                    </span>
+                    <button
+                      onClick={() => setSelectedToken(null)}
+                      className="text-[11px] text-slate-400 hover:text-white underline cursor-pointer"
+                    >
+                      {isFa ? 'بستن' : 'Close'}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                    selectedToken.isRetainedByMethod.idea6_oracle
-                      ? 'bg-emerald-950 text-emerald-300 border-emerald-500/50'
-                      : 'bg-slate-900 text-slate-400 border-slate-700'
-                  }`}>
-                    {selectedToken.isRetainedByMethod.idea6_oracle ? (isFa ? '✓ حفظ در حافظه' : '✓ Retained') : (isFa ? '✗ تخلیه شده' : '✗ Evicted')}
-                  </span>
-                  <button
-                    onClick={() => setSelectedToken(null)}
-                    className="text-[11px] text-slate-400 hover:text-white underline cursor-pointer"
-                  >
-                    {isFa ? 'بستن' : 'Close'}
-                  </button>
-                </div>
+
+                {selectedToken.stateFeatures && (
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800/80 font-mono text-[10px]">
+                    <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+                      <span className="text-slate-400 block">α_i (Attn Mass)</span>
+                      <strong className="text-cyan-300">{selectedToken.stateFeatures.alphaMean.toFixed(4)}</strong>
+                    </div>
+                    <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+                      <span className="text-slate-400 block">||v_i||₂ (Norm)</span>
+                      <strong className="text-emerald-300">{selectedToken.stateFeatures.valueNorm.toFixed(2)}</strong>
+                    </div>
+                    <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+                      <span className="text-slate-400 block">σ_i² (Head Var)</span>
+                      <strong className="text-purple-300">{selectedToken.stateFeatures.headVariance.toFixed(5)}</strong>
+                    </div>
+                    <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+                      <span className="text-slate-400 block">H_i (Entropy)</span>
+                      <strong className="text-amber-300">{selectedToken.stateFeatures.recentEntropy.toFixed(3)}</strong>
+                    </div>
+                    <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+                      <span className="text-slate-400 block">pos_i (Norm Pos)</span>
+                      <strong className="text-indigo-300">{selectedToken.stateFeatures.relPos.toFixed(3)}</strong>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

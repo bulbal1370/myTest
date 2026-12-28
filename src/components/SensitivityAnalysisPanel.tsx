@@ -22,12 +22,14 @@ import {
   NormalizationMethod,
   PromptSample
 } from '../types';
-import { runFutureKlSimulation } from '../utils/futureKlEngine';
+import { runFullOptimizedKvSimulation } from '../utils/futureKlEngine';
 import {
   RASBT_LLMS_FROM_SCRATCH_REFS,
   estimateKvCacheBytesRasbt,
-  getEstimatedHeadDim
+  getEstimatedHeadDim,
+  generateMethodOnOptimizedKvCache
 } from '../data/llmsFromScratchCode';
+import { KV_METHODS_REGISTRY } from '../data/benchmarkSuite';
 import { ConceptTooltip } from './ConceptTooltip';
 
 interface SensitivityAnalysisPanelProps {
@@ -47,7 +49,7 @@ interface SensitivityAnalysisPanelProps {
 }
 
 type SweepMetric = 'recall' | 'futureKl' | 'deltaNll';
-type SweepMethod = 'idea6_oracle' | 'h2o' | 'snapkv' | 'adakv' | 'streaming_llm';
+type SweepMethod = string;
 type GridResolution = 'compact' | 'standard' | 'dense';
 
 interface HeatmapCell {
@@ -161,7 +163,9 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
   const [targetMethod, setTargetMethod] = useState<SweepMethod>('idea6_oracle');
   const [hoveredCell, setHoveredCell] = useState<HeatmapCell | null>(null);
   const [showRasbtDrawer, setShowRasbtDrawer] = useState<boolean>(true);
-  const [selectedRasbtId, setSelectedRasbtId] = useState<string>('future_kl_on_rasbt');
+  const [selectedRasbtId, setSelectedRasbtId] = useState<string>('kv_cache_optimized');
+  const [selectedMethodCodeId, setSelectedMethodCodeId] = useState<string>('idea6_oracle_evict');
+  const [codeDrawerMode, setCodeDrawerMode] = useState<'rasbt_arch' | '25_methods'>('rasbt_arch');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const { mValues, budgetValues } = GRID_CONFIGS[resolution];
@@ -182,7 +186,7 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
 
       for (let mi = 0; mi < mValues.length; mi++) {
         const m = mValues[mi];
-        const sim = runFutureKlSimulation(
+        const fullOut = runFullOptimizedKvSimulation(
           activePrompt,
           intervention,
           metric,
@@ -193,6 +197,22 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
           activeModel,
           temperature
         );
+        const sim = fullOut.simulation;
+        const resolvedMethodId =
+          targetMethod === 'idea6_oracle'
+            ? intervention === 'remove'
+              ? 'idea6_oracle_remove'
+              : 'idea6_oracle_evict'
+            : targetMethod;
+
+        const targetEval =
+          fullOut.liveMethodEvaluations.find(e => e.methodId === resolvedMethodId) ||
+          fullOut.liveMethodEvaluations.find(e => e.methodId === 'idea6_oracle_evict');
+
+        const retainedSet =
+          fullOut.retainedSetsByMethod[resolvedMethodId] ||
+          targetEval?.retainedSet ||
+          fullOut.retainedSetsByMethod.idea6_oracle_evict;
 
         // Calculate exact evidence recall for selected method
         const evidenceTokens = sim.tokens.filter(t => t.isEvidence);
@@ -200,41 +220,26 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
         let keptEv = 0;
         let methodRetained = 0;
         sim.tokens.forEach(t => {
-          const kept = Boolean(t.isRetainedByMethod[targetMethod]);
+          const kept = retainedSet ? retainedSet.has(t.id) : Boolean(t.isRetainedByMethod[resolvedMethodId]);
           if (kept) methodRetained++;
           if (t.isEvidence && kept) keptEv++;
         });
-        const recall = totalEv > 0 ? keptEv / totalEv : 1.0;
+        const recall = targetEval ? targetEval.evidenceRecall : totalEv > 0 ? keptEv / totalEv : 1.0;
 
-        // Adjust Future-KL & ΔNLL estimates relative to oracle when inspecting baselines
-        const isEvict = intervention === 'evict';
-        const methodPenalty =
-          targetMethod === 'idea6_oracle'
-            ? 0
-            : targetMethod === 'adakv'
-            ? 0.008
-            : targetMethod === 'snapkv'
-            ? 0.012
-            : targetMethod === 'h2o'
-            ? 0.022
-            : 0.036;
+        const estKl = targetEval ? targetEval.futureKl : sim.estimatedFutureKl;
+        const estNll = targetEval ? targetEval.deltaNll : sim.estimatedDeltaNll;
 
-        const estKl = isEvict
-          ? 0.0028 + (1 - recall) * 0.04 + methodPenalty
-          : 0.0131 + (1 - recall) * 0.09 + methodPenalty;
-        const estNll = isEvict
-          ? 0.184 + (1 - recall) * 0.85 + methodPenalty * 14
-          : 2.3293 + methodPenalty * 14;
-
-        // Exact KV-cache footprint using rasbt/LLMs-from-scratch memory estimator formula
-        const kvBytes = estimateKvCacheBytesRasbt({
-          batchSize: 1,
-          seqLen: methodRetained,
-          numLayers: activeModel.numLayers,
-          numKvHeads: activeModel.numKvHeads,
-          headDim,
-          dtypeBytes: 2
-        });
+        // Exact KV-cache footprint using rasbt/LLMs-from-scratch memory estimator formula (+ MLA/KV-sharing factor)
+        const compRatio = activeModel.kvCompressionRatio ?? 1.0;
+        const kvBytes =
+          estimateKvCacheBytesRasbt({
+            batchSize: 1,
+            seqLen: methodRetained,
+            numLayers: activeModel.numLayers,
+            numKvHeads: activeModel.numKvHeads,
+            headDim,
+            dtypeBytes: 2
+          }) * compRatio;
 
         // Pareto knee score: balance high recall against low KV budget & low horizon cost
         const paretoScore = recall * 100 - budget * 0.55 - (m / 500) * 6;
@@ -329,8 +334,16 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
   );
 
   const generatedCode = useMemo(
-    () => activeRasbtRef.code({ model: activeModel, mHorizon, budgetPercent, sinkCount }),
-    [activeRasbtRef, activeModel, mHorizon, budgetPercent, sinkCount]
+    () =>
+      codeDrawerMode === 'rasbt_arch'
+        ? activeRasbtRef.code({ model: activeModel, mHorizon, budgetPercent, sinkCount })
+        : generateMethodOnOptimizedKvCache(selectedMethodCodeId, {
+            model: activeModel,
+            mHorizon,
+            budgetPercent,
+            sinkCount,
+          }),
+    [codeDrawerMode, activeRasbtRef, selectedMethodCodeId, activeModel, mHorizon, budgetPercent, sinkCount]
   );
 
   const handleCopyCode = (id: string, text: string) => {
@@ -401,14 +414,13 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
             <select
               value={targetMethod}
               onChange={(e) => setTargetMethod(e.target.value as SweepMethod)}
-              className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 font-semibold focus:outline-none focus:border-cyan-500 cursor-pointer"
+              className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 font-semibold focus:outline-none focus:border-cyan-500 cursor-pointer max-w-xs"
               aria-label={isFa ? 'روش ارزیابی' : 'Evaluation method'}
             >
-              <option value="idea6_oracle">{isFa ? 'اوراکل Future-KL (ایده ۶)' : 'Future-KL Oracle (Idea 6)'}</option>
-              <option value="snapkv">{isFa ? 'SnapKV (پنجره مشاهده)' : 'SnapKV (Obs. Window)'}</option>
-              <option value="adakv">{isFa ? 'AdaKV (تطبیقی سرمحور)' : 'AdaKV (Head-Adaptive)'}</option>
-              <option value="h2o">{isFa ? 'H2O (انباشته گذشته‌نگر)' : 'H2O (Heavy Hitter)'}</option>
-              <option value="streaming_llm">{isFa ? 'StreamingLLM (سینک + پنجره)' : 'StreamingLLM (Sinks + Window)'}</option>
+              <option value="idea6_oracle">{isFa ? 'داور Future-KL (ایده ۶)' : 'Future-KL Judge (Idea 6)'}</option>
+              {KV_METHODS_REGISTRY.filter(m => !m.id.includes('idea6')).map(m => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
             </select>
 
             <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-0.5 text-[11px] font-mono">
@@ -702,23 +714,65 @@ export const SensitivityAnalysisPanel: React.FC<SensitivityAnalysisPanelProps> =
 
         {showRasbtDrawer && (
           <div className="px-4 sm:px-5 pb-5 space-y-4 border-t border-slate-800 pt-4">
-            {/* Reference Tabs */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {RASBT_LLMS_FROM_SCRATCH_REFS.map(ref => (
+            {/* Switch between Rasbt Modules vs 25 Methods on gpt_with_kv_cache_optimized.py */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
                 <button
-                  key={ref.id}
                   type="button"
-                  onClick={() => setSelectedRasbtId(ref.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono transition cursor-pointer border ${
-                    selectedRasbtId === ref.id
-                      ? 'bg-indigo-600 text-white border-indigo-400 font-bold shadow'
-                      : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                  onClick={() => setCodeDrawerMode('rasbt_arch')}
+                  className={`px-3 py-1 rounded-lg font-semibold cursor-pointer transition ${
+                    codeDrawerMode === 'rasbt_arch' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {isFa ? ref.titleFa : ref.titleEn}
+                  {isFa ? 'ماژول‌های ch04/ch05/chC-D' : 'ch04 / ch05 / chC-D Modules'}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setCodeDrawerMode('25_methods')}
+                  className={`px-3 py-1 rounded-lg font-semibold cursor-pointer transition ${
+                    codeDrawerMode === '25_methods' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {isFa ? 'کد ۲۵ روش روی gpt_with_kv_cache_optimized' : '25 Methods on gpt_with_kv_cache_optimized'}
+                </button>
+              </div>
             </div>
+
+            {codeDrawerMode === 'rasbt_arch' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {RASBT_LLMS_FROM_SCRATCH_REFS.map(ref => (
+                  <button
+                    key={ref.id}
+                    type="button"
+                    onClick={() => setSelectedRasbtId(ref.id)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono transition cursor-pointer border ${
+                      selectedRasbtId === ref.id
+                        ? 'bg-indigo-600 text-white border-indigo-400 font-bold shadow'
+                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                    }`}
+                  >
+                    {isFa ? ref.titleFa : ref.titleEn}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {KV_METHODS_REGISTRY.map(m => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMethodCodeId(m.id)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-mono transition cursor-pointer border ${
+                      selectedMethodCodeId === m.id
+                        ? 'bg-emerald-600 text-white border-emerald-400 font-bold shadow'
+                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                    }`}
+                  >
+                    {m.id}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Metadata + Code Block */}
             <div className="space-y-3">

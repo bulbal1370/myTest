@@ -551,7 +551,7 @@ export const StressTestingTab: React.FC<StressTestingTabProps> = ({
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                BibTeX Citations (22 Papers)
+                BibTeX Citations (25 Methods + Raschka)
               </button>
               <button
                 onClick={() => setExportTab('csv')}
@@ -570,7 +570,7 @@ export const StressTestingTab: React.FC<StressTestingTabProps> = ({
               <div className="flex justify-between items-center">
                 <span className="text-xs text-slate-400 font-mono">
                   {exportTab === 'latex' && 'Compatible with NeurIPS, ICML, ICLR, and LaTeX booktabs package.'}
-                  {exportTab === 'bibtex' && 'Complete bibliography entries for all 22 comparative baselines.'}
+                  {exportTab === 'bibtex' && 'Complete bibliography entries for the 25 comparative methods & Raschka LLMs-from-scratch.'}
                   {exportTab === 'csv' && 'Universal CSV table ready for Python pandas or Excel analysis.'}
                 </span>
                 <button

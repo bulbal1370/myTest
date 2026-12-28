@@ -28,30 +28,30 @@ export const DeepInsightsTab: React.FC<DeepInsightsTabProps> = ({ lang }) => {
             <BrainCircuit className="w-5 h-5 text-indigo-400" />
             <h2 className="text-base sm:text-lg font-bold text-white">
               {isFa 
-                ? 'تحلیل‌های عمیق روش‌شناختی: حل پارادوکس اوراکل و چالش زبان فارسی' 
-                : 'Methodological Insights: The Intervention Mismatch & Cross-Lingual Fertility'}
+                ? 'تحلیل‌های عمیق روش‌شناختی: بازبینی گارد v4.5 و چالش زبان فارسی' 
+                : 'Methodological Insights: Guarded v4.5 Remediation & Cross-Lingual Fertility'}
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-4xl">
             {isFa
-              ? 'این بخش به دو پرسش اساسی در پروپوزال دکتری شما پاسخ می‌دهد: (۱) چرا در گزارش اولیه به اشتباه تصور شد Idea6 از Random بدتر است و چگونه نظریه گسست مداخله این تناقض را حل کرد؟ و (۲) چرا الگوریتم‌های رایج مقالات (H2O, SnapKV) روی زبان فارسی دچار شکست می‌شوند؟'
-              : 'Theoretical foundations addressing the core research questions: resolving the superficial oracle contradiction and explaining why heuristic KV methods break on fragmented multilingual vocabularies.'}
+              ? 'این بخش دو محور کلیدی رساله را تشریح می‌کند: (۱) چگونه رفع باگ attention_mask در نسخه v4.5 گسست ظاهری ۰.۰۱۲ میان remove و evict را به همگرایی ρ = ۰.۸۸۲ (۰.۹۸۰ در ۲۲ روش) تبدیل و تسلط محتوا در X2 را اثبات کرد؛ و (۲) چرا روش‌های مبتنی بر توجه روی زبان فارسی دچار افت می‌شوند.'
+              : 'Theoretical foundations covering (1) how explicit all-ones attention_mask remediation in v4.5 resolved the pre-guard 0.012 artifact into remove↔evict convergence (ρ = 0.882, 22-method ρ = 0.980) and X2 content_matters, and (2) why attention proxies fail on high-fertility languages like Persian.'}
           </p>
         </div>
       </div>
 
-      {/* Insight 1: The Intervention Mismatch Theorem (Core PhD Contribution!) */}
+      {/* Insight 1: Guarded v4.5 Intervention & Mask Remediation */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-sm">
         <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
           <SplitSquareVertical className="w-5 h-5 text-amber-400" />
           <div>
             <h3 className="text-sm sm:text-base font-bold text-slate-100">
               {isFa 
-                ? '۱. نظریه گسست معناشناسی مداخله (The Intervention Mismatch Theorem)' 
-                : '1. The Intervention Mismatch Theorem'}
+                ? '۱. همگرایی مداخله پس از گارد attention_mask (نسخه v4.5 — گام‌های ۱۱ و ۱۲)' 
+                : '1. Guarded Intervention Convergence & Boundary Mask Remediation (v4.5)'}
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              {isFa ? 'حل تناقض ظاهری: یافته F4a در برابر F4b و اثبات F2' : 'Resolving F4a vs F4b & Establishing F2'}
+              {isFa ? 'اصلاح باگ transformers 5.20.2: تفکیک X2 (content_matters) و همبستگی X6' : 'Resolving transformers 5.20.2 boundary truncation: X2 & X6'}
             </p>
           </div>
         </div>
@@ -62,23 +62,23 @@ export const DeepInsightsTab: React.FC<DeepInsightsTabProps> = ({ lang }) => {
             <div className="flex items-center justify-between">
               <span className="font-bold text-slate-200 flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-                مداخله حذف فیزیکی (Prompt Deletion / Remove)
+                مداخله حذف توکن با شناسه جایگاه پرشی (Remove)
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/30">
-                P \ &#123;t_i&#125;
+                P \ &#123;t_i&#125; + Explicit Mask
               </span>
             </div>
 
             <p className="text-slate-400 leading-relaxed text-[11px]">
               {isFa
-                ? 'توکن از ابتدای پردازش وجود ندارد. تمام توکن‌های بعد از آن هرگز اطلاعات i را ندیده‌اند. بنابراین نمایش مخفی (Hidden States) تمام لایه‌ها تغییر می‌کند.'
-                : 'Token never exists from the start. Representations of all subsequent tokens are completely transformed.'}
+                ? 'پیش از گارد، عبور position_ids پرشی بدون attention_mask سراسری یک (در transformers 5.20.2) باعث برش کاذب دنباله و تولید غلبه جعلی جایگاه (R²=0.891) و گسست ρ=0.012 می‌شد. با افزودن attention_mask صریح تمام‌یک، این خطای مهندسی برطرف شد.'
+                : 'Pre-guard jumped position_ids without explicit all-ones attention_mask caused sequence boundary bugs (bogus R²_pos=0.891 & ρ=0.012). Explicit all-ones masking eliminated this artifact.'}
             </p>
 
             <div className="bg-slate-900 p-3 rounded-lg border border-slate-800/80 space-y-1 font-mono text-[11px]">
-              <div className="text-slate-400">نتیجه آزمون Sanity درون‌مداخله‌ای (F4a):</div>
-              <div className="text-emerald-400 font-bold">Top (+1.652) ≫ Random (+0.473) ≫ Bottom (+0.008)</div>
-              <div className="text-[10px] text-slate-500">p &lt; 0.0001 (Wilcoxon paired) - کاملاً معتبر درون تعریف خودش!</div>
+              <div className="text-slate-400">نتیجه X2 پس از گارد (Step 11):</div>
+              <div className="text-emerald-400 font-bold">r2_pos = 0.090 [0.045, 0.147] vs r2_both = 0.487</div>
+              <div className="text-[10px] text-slate-400">status: content_matters • آزمون F3-v2: ۶ قوی، ۵ ضعیف، ۳ بی‌اثر، ۰ واژگونی</div>
             </div>
           </div>
 
@@ -87,23 +87,23 @@ export const DeepInsightsTab: React.FC<DeepInsightsTabProps> = ({ lang }) => {
             <div className="flex items-center justify-between">
               <span className="font-bold text-emerald-300 flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
-                مداخله تخلیه کش (KV-Cache Eviction / Evict)
+                مداخله تخلیه کش KV روی بافرهای cache_k/cache_v (Evict)
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                KV Cache Mask
+                Guarded KV Mask
               </span>
             </div>
 
             <p className="text-slate-400 leading-relaxed text-[11px]">
               {isFa
-                ? 'مدل ابتدا کل پرامپت را می‌بیند و K/V توکن‌ها را می‌سازد؛ سپس فقط ستون K/V توکن i در کش صفر می‌شود. اطلاعات i هنوز در بردار پنهان توکن‌های بعدی باقی مانده است!'
-                : 'Prefill sees full prompt. Later, only specific KV columns are masked. Prior causal traces remain in hidden states!'}
+                ? 'پس از اصلاح باگ ماسک، داور evict (حذف ستون KV پس از پیش‌تکمیل) و داور remove روی داده‌های کوتاه با هم همگرا می‌شوند و هیچ‌یک از ۲۵ روش علامت وارونه نشان نمی‌دهند.'
+                : 'Once guarded, evict and remove judges strongly converge on short splits with 0/25 inverted methods across all three evaluated models.'}
             </p>
 
             <div className="bg-slate-900 p-3 rounded-lg border border-slate-800/80 space-y-1 font-mono text-[11px]">
-              <div className="text-slate-400">نتیجه ارزیابی در موتور KV (یافته F2):</div>
-              <div className="text-emerald-400 font-bold">Future-KL: 2.36 (ایده ما) vs 8.49 (Random)</div>
-              <div className="text-[10px] text-emerald-400">Evidence Recall: 73.2% vs 19.8% - برتری مطلق بر خطوط پایه!</div>
+              <div className="text-slate-400">نتیجه همسویی داورها (X6 & §6.16):</div>
+              <div className="text-emerald-400 font-bold">remove ↔ evict ρ = 0.882 • ۲۲ روش: ρ = 0.980 (τ = 0.911)</div>
+              <div className="text-[10px] text-emerald-400">۰/۲۲ تغییر علامت • ۲۴/۲۴ آزمون زوجی حفظ‌شده • صدرنشین سه‌مدله: LUKV (۰.۲۹۳)</div>
             </div>
           </div>
         </div>
@@ -112,21 +112,21 @@ export const DeepInsightsTab: React.FC<DeepInsightsTabProps> = ({ lang }) => {
         <div className="bg-indigo-950/30 border border-indigo-500/40 p-4 rounded-xl space-y-2 text-xs">
           <div className="flex items-center gap-2 font-bold text-indigo-300">
             <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>{isFa ? 'اصل دوم منشور پژوهش (Constitution Principle II):' : 'Research Constitution Principle II:'}</span>
+            <span>{isFa ? 'جمع‌بندی روش‌شناختی نسخه v4.5 (Measurement Instrument):' : 'Guarded v4.5 Synthesis (Measurement Instrument):'}</span>
           </div>
           <p className="text-slate-300 leading-relaxed text-xs">
             {isFa ? (
               <>
-                <strong className="text-white">«اهمیت یک توکن، ویژگی ذاتی مدل نیست؛ بلکه ویژگی تعریف مداخله (Intervention) است.»</strong>
+                <strong className="text-white">«داور Future-KL یک ابزار اندازه‌گیری و توصیف رفتار روش‌هاست، نه جایگزین رقیب برای اجرای برخط.»</strong>
                 <br />
-                همبستگی برچسب‌های remove و evict در مدل Qwen2.5 برابر با 
-                <span className="font-mono text-amber-400 mx-1">ρ = 0.012</span> 
-                و شباهت Jaccard آن‌ها تنها 
-                <span className="font-mono text-amber-400 mx-1">13.9%</span> 
-                است! در گزارش اولیه، برچسب‌های محاسبه‌شده با روش remove را در موتور کش evict ارزیابی کردند و نتیجه ضعیف شد (F4b). اما وقتی هر مداخله در بستر خود سنجیده شود (F2)، اوراکل کارایی فوق‌العاده‌ای دارد. این کشف نظری یکی از مهم‌ترین دستاوردهای رساله شماست!
+                با گارد کامل، شکاف مصنوعی ۰.۰۱۲ پیشین به{' '}
+                <span className="font-mono text-emerald-400 mx-1">ρ = 0.882</span>
+                {' '}ارتقا یافت و تعداد روش‌های وارونه از ۷ به{' '}
+                <span className="font-mono text-amber-400 mx-1">۰ از ۲۵</span>
+                {' '}کاهش یافت. همچنین به‌دلیل نتیجه منفی تقریب‌گر یادگیرنده روی ۵۶ پرسش (تازگی ۰.۹۵۵ در برابر BiGRU ۰.۹۴۶)، ارزش علمی رساله در دقیق‌سازی معیار مرجع و ممیزی شفاف هر ۲۵ روش تثبیت شد.
               </>
             ) : (
-              'Importance is an intervention-dependent property, not an intrinsic model attribute. Spearman correlation between remove and evict is rho = 0.012.'
+              'With guarded attention_mask, remove↔evict converges at ρ = 0.882 (22-method ρ = 0.980) and 0/25 methods invert. Combined with the surrogate negative finding (recency 0.955 > BiGRU 0.946), Future-KL is positioned rigorously as a measurement & behavioral characterization instrument.'
             )}
           </p>
         </div>
@@ -213,21 +213,21 @@ export const DeepInsightsTab: React.FC<DeepInsightsTabProps> = ({ lang }) => {
             </p>
           </div>
 
-          <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2">
-            <span className="font-bold text-amber-400 block font-mono">2. ΔNLL (آسیب به پاسخ مرجع)</span>
+            <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2">
+            <span className="font-bold text-amber-400 block font-mono">2. ΔNLL و معیار X8 (آسیب به پاسخ مرجع)</span>
             <p className="text-slate-400 text-[11px] leading-relaxed">
-              <strong>چه می‌پرسد؟</strong> «آیا احتمال کلمات دقیق همان پاسخ درست مرجع کاهش یافته است؟»
+              <strong>چه می‌پرسد؟</strong> «آیا احتمال توکن‌های پاسخ دقیق کاهش یافته است؟»
               <br />
-              یک معیار نقطه‌ای و حساس. اگر پاسخ دقیق کلمه "۷۴۹۲" باشد، افت احتمال همان عدد ΔNLL را بالا می‌برد.
+              نکته انتقادی X8 در نسخه v4.5: همبستگی ΔNLL با دقت وظیفه نهایی هنوز تثبیت نشده (τ = ۰.۰۲۵ تا ۰.۲۱۵)؛ پس سنجش پایان-به-پایان ضروری است.
             </p>
           </div>
 
           <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2">
-            <span className="font-bold text-emerald-400 block font-mono">3. Evidence Recall (پوشش شاهد)</span>
+            <span className="font-bold text-emerald-400 block font-mono">3. Evidence Recall &amp; Group Shapley</span>
             <p className="text-slate-400 text-[11px] leading-relaxed">
-              <strong>چه می‌پرسد؟</strong> «آیا توکن‌هایی که پاسخ از آن‌ها استخراج می‌شود در ۲۰٪ کش باقی ماندند؟»
+              <strong>چه می‌پرسد؟</strong> «آیا شواهد پاسخ در کش باقی ماندند و اثر حذف گروهی چیست؟»
               <br />
-              معیار کیفی نهایی برای کارهای بازیابی، پرسش و پاسخ، و کدنویسی.
+              حذف تک‌توکنی اثر گروهی را حدود ۱۰ برابر بزرگ‌نمایی می‌کند (همبستگی Shapley مونت‌کارلو برابر ρ = ۰.۶۴۳).
             </p>
           </div>
         </div>

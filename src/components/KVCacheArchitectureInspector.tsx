@@ -45,7 +45,7 @@ import {
   generateLayerBudgetProfiles, 
   METHOD_GITHUB_SNIPPETS 
 } from '../utils/attentionEngine';
-import { tokenizePrompt } from '../utils/futureKlEngine';
+import { tokenizePrompt, runFullOptimizedKvSimulation } from '../utils/futureKlEngine';
 import { getChartPalette } from '../utils/accessibility';
 import { ConceptTooltip } from './ConceptTooltip';
 
@@ -149,46 +149,71 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
     );
   }, [tokens, evidenceSet, retainedTokenIndices, activeModel, selectedLayer, mappedKvHead]);
 
-  // Generate Layer-Wise Budget Distribution Profiles
-  const layerProfiles = useMemo(() => {
-    return generateLayerBudgetProfiles(activeModel.numLayers, budgetPercent);
-  }, [activeModel.numLayers, budgetPercent]);
+  // Unified optimized KV-cache simulation powering head importance & cross-layer entropy H_i
+  const optimizedTensorOut = useMemo(() => {
+    return runFullOptimizedKvSimulation(
+      augmentedPrompt,
+      'evict',
+      'kl',
+      'max',
+      50,
+      budgetPercent,
+      slidingWindow.sinkSize,
+      activeModel,
+      1.0
+    );
+  }, [augmentedPrompt, budgetPercent, slidingWindow.sinkSize, activeModel]);
 
-  // Coefficient of Variation and Head Importance Ranking for selectedLayer
+  // Generate Layer-Wise Budget Distribution Profiles (aware of SWA/MLA/KV_Sharing)
+  const layerProfiles = useMemo(() => {
+    return generateLayerBudgetProfiles(activeModel.numLayers, budgetPercent, activeModel);
+  }, [activeModel, budgetPercent]);
+
+  // Coefficient of Variation and Head Importance Ranking for selectedLayer from optimizedKvCacheEngine
   const headImportanceRanking = useMemo(() => {
     const H = activeModel.numAttentionHeads;
     const heads = [];
     let sum = 0;
     let sumSq = 0;
 
+    const safeLayer = Math.min(
+      selectedLayer,
+      Math.max(0, optimizedTensorOut.attentionTensorSummary.layerHeadEntropy.length - 1)
+    );
+    const layerEntropies = optimizedTensorOut.attentionTensorSummary.layerHeadEntropy[safeLayer] || [];
+    const baseImp = optimizedTensorOut.attentionTensorSummary.layerHeadImportance;
+
     for (let h = 0; h < H; h++) {
-      const seed = (selectedLayer + 1) * (h + 13);
-      const score = Number((0.15 + 0.75 * Math.abs(Math.sin(seed))).toFixed(3));
-      const futureKlRetention = Number((score * 1.2).toFixed(3));
-      const baselineRetention = Number((score * 0.7).toFixed(3));
+      const ent = layerEntropies[h] ?? 1.5;
+      const imp = baseImp[h] ?? 0.12;
+      const focusedBonus = Math.max(0, (2.6 - ent) / 2.2);
+      const score = Number(Math.min(0.98, Math.max(0.12, 0.35 * focusedBonus + imp * 2.4)).toFixed(3));
+      const futureKlRetention = Number(Math.min(1.0, score * 1.15).toFixed(3));
+      const baselineRetention = Number(Math.min(1.0, score * 0.72).toFixed(3));
       const impactDelta = Number((futureKlRetention - baselineRetention).toFixed(3));
 
       heads.push({
         headId: h,
         score,
-        futureKlRetention: Math.min(1.0, futureKlRetention),
-        baselineRetention: Math.min(1.0, baselineRetention),
+        entropy: ent,
+        futureKlRetention,
+        baselineRetention,
         impactDelta,
-        isSpecialized: score > 0.75 || score < 0.25
+        isSpecialized: score > 0.72 || ent < 1.35 || ent > 2.45
       });
       sum += score;
       sumSq += score * score;
     }
 
-    const mean = sum / H;
-    const variance = (sumSq / H) - (mean * mean);
+    const mean = sum / Math.max(1, H);
+    const variance = (sumSq / Math.max(1, H)) - (mean * mean);
     const stdDev = Math.sqrt(Math.max(0, variance));
     const cv = mean > 0 ? (stdDev / mean) : 0;
 
     heads.sort((a, b) => b.score - a.score);
 
     return { heads, mean, stdDev, cv };
-  }, [selectedLayer, activeModel.numAttentionHeads]);
+  }, [selectedLayer, activeModel.numAttentionHeads, optimizedTensorOut]);
 
   // Selected cell in attention matrix
   const [inspectedCell, setInspectedCell] = useState<{ q: number; k: number; rawVal: number; retVal: number } | null>(null);
@@ -238,17 +263,22 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
               <div className="flex items-center gap-1.5 flex-wrap">
                 <ConceptTooltip term="gqa" showIndicator={false}>
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono font-bold hover:border-cyan-400 transition-colors cursor-help">
-                    GQA {gqaRatio}:1
+                    {activeModel.attentionType} ({gqaRatio}:1)
                   </span>
                 </ConceptTooltip>
+                {activeModel.rasbtRef && (
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-semibold">
+                    {activeModel.rasbtRef}
+                  </span>
+                )}
                 <ConceptTooltip term="sliding_window" showIndicator={false}>
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono font-bold hover:border-cyan-400 transition-colors cursor-help">
-                    SWA
+                    SWA / DeltaNet / DSA
                   </span>
                 </ConceptTooltip>
                 <ConceptTooltip term="kv_cache" showIndicator={false}>
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono font-bold hover:border-cyan-400 transition-colors cursor-help">
-                    PagedAttention
+                    cache_k / cache_v
                   </span>
                 </ConceptTooltip>
               </div>
@@ -750,9 +780,9 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
                     <span className="w-8 text-[10px] font-mono text-slate-400 shrink-0">L{lIdx}</span>
                     <div className="grid grid-flow-col auto-cols-fr gap-1 flex-1">
                       {Array.from({ length: Math.min(16, activeModel.numAttentionHeads) }).map((_, hIdx) => {
-                        const seed = (lIdx + 1) * (hIdx + 5);
-                        const entropyVal = Number((1.2 + 1.8 * Math.abs(Math.sin(seed))).toFixed(2));
-                        const isHighUncertainty = entropyVal > 2.4;
+                        const rawEnt = optimizedTensorOut.attentionTensorSummary.layerHeadEntropy[lIdx]?.[hIdx] ?? 1.5;
+                        const entropyVal = Number(rawEnt.toFixed(2));
+                        const isHighUncertainty = entropyVal > 2.25;
                         const isSelected = selectedLayer === lIdx && selectedHead === hIdx;
 
                         return (
@@ -769,7 +799,7 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
                                 ? 'bg-amber-500/30 text-amber-200 border border-amber-500/50 hover:bg-amber-500/50'
                                 : 'bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-600'
                             }`}
-                            title={`Layer L${lIdx}, Head H${hIdx} | Entropy H_i = ${entropyVal} nats`}
+                            title={`Layer L${lIdx}, Head H${hIdx} | Entropy H_i = ${entropyVal} bits`}
                           >
                             {entropyVal}
                           </div>
@@ -886,14 +916,16 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
             {/* Method Tabs */}
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {[
-                { key: 'future_kl', label: 'Future-KL (تز دکتری)' },
+                { key: 'future_kl', label: 'Future-KL (v4.5)' },
+                { key: 'rasbt_kv_cache', label: 'ch04/03_kv-cache' },
+                { key: 'rasbt_gqa', label: 'ch04/04_gqa' },
+                { key: 'rasbt_mla', label: 'ch04/05_mla' },
+                { key: 'rasbt_swa_deltanet_dsa', label: 'ch04/06-10 SWA/Delta/DSA' },
+                { key: 'rasbt_reasoning', label: 'reasoning chC/chD + ch05' },
+                { key: 'lukv', label: 'LUKV (ICML 26)' },
+                { key: 'snapkv', label: 'SnapKV (NeurIPS 24)' },
                 { key: 'h2o', label: 'H2O (NeurIPS 23)' },
-                { key: 'snapkv', label: 'SnapKV (ACL 24)' },
-                { key: 'adakv', label: 'AdaKV (2024)' },
-                { key: 'pyramidkv', label: 'PyramidKV (ICML 24)' },
-                { key: 'streaming_llm', label: 'StreamingLLM (ICLR 24)' },
-                { key: 'rasbt_kv_cache', label: 'LLMs-from-scratch KV' },
-                { key: 'rasbt_gqa', label: 'LLMs-from-scratch GQA' }
+                { key: 'streaming_llm', label: 'StreamingLLM' }
               ].map(t => (
                 <button
                   key={t.key}

@@ -39,7 +39,8 @@ import {
 } from 'recharts';
 import { KV_METHODS_REGISTRY } from '../data/benchmarkSuite';
 import { BENCHMARK_DATASETS } from '../data/datasets';
-import { runFutureKlSimulation } from '../utils/futureKlEngine';
+import { runFullOptimizedKvSimulation } from '../utils/futureKlEngine';
+import { generateMethodOnOptimizedKvCache } from '../data/llmsFromScratchCode';
 import { 
   KVMethodInfo, 
   AccessibilitySettings, 
@@ -145,9 +146,11 @@ export const BenchmarkTab: React.FC<BenchmarkTabProps> = ({
     return availableDatasets.find(p => p.id === selectedDatasetId) || availableDatasets[0];
   }, [datasetList, selectedDatasetId, isCustom, customPromptText, customReferenceY, customHasThinking, customHasTools, isFa]);
 
-  // Run simulation for active data and parameters
-  const simulationResult = useMemo(() => {
-    return runFutureKlSimulation(
+  const [copiedMethodPy, setCopiedMethodPy] = useState<boolean>(false);
+
+  // Run unified simulation on gpt_with_kv_cache_optimized.py for active data and parameters
+  const unifiedRun = useMemo(() => {
+    return runFullOptimizedKvSimulation(
       activePrompt,
       intervention,
       metric,
@@ -160,65 +163,30 @@ export const BenchmarkTab: React.FC<BenchmarkTabProps> = ({
     );
   }, [activePrompt, intervention, metric, normalization, mHorizon, budgetPercent, sinkCount, activeModel, temperature]);
 
-  // Dynamic evaluation of methods scaled by active data and model parameters
+  const simulationResult = unifiedRun.simulation;
+
+  // Dynamic evaluation of ALL 25 methods + 2 Judges directly from OptimizedMultiHeadKVCache outputs
   const dynamicMethods = useMemo(() => {
     return KV_METHODS_REGISTRY.map(baseMethod => {
-      let recall = baseMethod.evidenceRecall;
-      let kl = baseMethod.futureKl;
-      let nll = baseMethod.deltaNll;
-
-      // Model architecture adjustments: GQA increases attention sparsity in SnapKV/AdaKV
-      if (activeModel.attentionType === 'GQA' && baseMethod.category === 'retained_kv') {
-        recall = Math.min(0.95, recall * 1.05);
-      }
-
-      // If Persian fertility is high (like GPT-2 or older BPE), heuristic attention collapses
-      if (activePrompt.language === 'fa' && activeModel.persianFertility > 2.5) {
-        if (baseMethod.id.includes('h2o') || baseMethod.id.includes('streaming') || baseMethod.id.includes('rocket')) {
-          recall *= 0.65;
-          kl *= 1.45;
-          nll += 0.35;
-        }
-      }
-
-      // Thinking Chain impact: if prompt has thinking trace, heuristic methods lose early steps
-      if (activePrompt.hasThinking) {
-        if (baseMethod.id.includes('streaming') || baseMethod.id.includes('last_k')) {
-          recall *= 0.40;
-          nll += 0.85;
-        } else if (baseMethod.id.includes('h2o')) {
-          recall *= 0.70;
-          nll += 0.40;
-        }
-      }
-
-      // Tool Calling impact: JSON schemas require exact key retention
-      if (activePrompt.hasTools && (baseMethod.id.includes('streaming') || baseMethod.id.includes('random'))) {
-        recall *= 0.35;
-        nll += 0.60;
-      }
-
-      // Budget scaling: if budget is smaller, heuristics drop faster than Future-KL
-      const budgetFactor = budgetPercent / 20; // 20% is baseline
-      if (budgetFactor < 1.0) {
-        if (baseMethod.id.includes('idea6')) {
-          recall = Math.max(0.45, recall * Math.pow(budgetFactor, 0.4));
-        } else {
-          recall = Math.max(0.05, recall * Math.pow(budgetFactor, 0.9));
-          kl *= (1.0 + (1 - budgetFactor) * 0.8);
-          nll *= (1.0 + (1 - budgetFactor) * 0.8);
-        }
-      }
+      const live = unifiedRun.liveMethodEvaluations.find(e => e.methodId === baseMethod.id);
+      const recall = live ? live.evidenceRecall : baseMethod.evidenceRecall;
+      const kl = live ? live.futureKl : baseMethod.futureKl;
+      const nll = live ? live.deltaNll : baseMethod.deltaNll;
+      const kvAllocRatio = live ? live.kvAllocRatio : baseMethod.kvAllocRatio;
 
       return {
         ...baseMethod,
         evidenceRecall: Math.max(0.01, Math.min(1.0, recall)),
         futureKl: Math.max(0.0001, kl),
         deltaNll: Math.max(0.001, nll),
+        kvAllocRatio,
+        spearmanRho: live ? live.spearmanRho : 0,
+        kendallTau: live ? live.kendallTau : 0,
+        jaccard: live ? live.jaccard : 0,
         dynamicScore: Number((recall * 100).toFixed(1))
       };
     });
-  }, [activeModel, activePrompt, budgetPercent]);
+  }, [unifiedRun]);
 
   const methodA = useMemo(() => {
     return dynamicMethods.find(m => m.id === compareMethodAId) || dynamicMethods[0];
@@ -281,13 +249,13 @@ export const BenchmarkTab: React.FC<BenchmarkTabProps> = ({
                   : 'Tab 2: Comparative Literature Evaluation on Active Data'}
               </h2>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">
-                {isFa ? '۲۲ روش مقالات' : '22 SOTA Baselines'}
+                {isFa ? '۲۵ روش + داور Future-KL (گارد v4.5)' : '25 Methods + Future-KL Judge (Guarded v4.5)'}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-4xl">
               {isFa
-                ? 'در این تب، همان داده و پرامپت انتخابی شما در تب ۱، به همراه مدل و پارامترهای بودجه (α) و افق آینده (m)، بر روی تمامی روش‌های پیشین مقالات (H2O, SnapKV, AdaKV, PyramidKV, StreamingLLM, SparQ, Quest, Epiphany-Aware, HETA) اعمال شده است تا عملکرد و نقاط ضعف آن‌ها را دقیقاً مقایسه کنید.'
-                : 'Applies the exact same dataset, prompt, model, horizon m, and budget alpha to all 22 literature methods side-by-side to observe where heuristics fail.'}
+                ? 'تمامی ۲۵ روش ثبت‌شده در رساله (۲۰ روش مقاله‌ای + ۳ ملاک ساده + ۱ پیشنهادی + Full KV) به‌طور زنده بر روی بافرهای gpt_with_kv_cache_optimized.py اجرا و با داور محافظت‌شده Future-KL سنجیده می‌شوند (صفر روش وارونه در گارد v4.5).'
+                : 'Evaluates all 25 dissertation methods (20 published + 3 baselines + 1 in-house + Full KV) live on gpt_with_kv_cache_optimized.py buffers against the guarded v4.5 Future-KL reference judge.'}
             </p>
           </div>
 
@@ -388,13 +356,11 @@ export const BenchmarkTab: React.FC<BenchmarkTabProps> = ({
             <select
               value={selectedTokenComparisonMethod}
               onChange={(e) => setSelectedTokenComparisonMethod(e.target.value)}
-              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none"
+              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none max-w-xs"
             >
-              <option value="h2o">H2O (Heavy Hitter Attention)</option>
-              <option value="snapkv">SnapKV (Observation Window)</option>
-              <option value="streaming_llm">StreamingLLM (Sink + Recency)</option>
-              <option value="adakv">AdaKV (Adaptive Head-wise)</option>
-              <option value="random">Random Eviction (Control)</option>
+              {KV_METHODS_REGISTRY.filter(m => !m.id.includes('idea6')).map(m => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
             </select>
           </div>
         </div>
@@ -523,11 +489,11 @@ export const BenchmarkTab: React.FC<BenchmarkTabProps> = ({
             <span>{isFa ? 'دسته‌بندی:' : 'Category:'}</span>
           </span>
           {[
-            { id: 'all', label: isFa ? 'همه روش‌ها (۲۲)' : 'All (22)' },
-            { id: 'retained_kv', label: isFa ? 'تخلیه فیزیکی کش (Retained KV)' : 'Retained KV' },
-            { id: 'active_attention', label: isFa ? 'توجه پویا بدون کاهش حافظه' : 'Active Attention' },
-            { id: 'baseline', label: isFa ? 'خط‌های پایه (Baselines)' : 'Baselines' },
-            { id: 'oracle', label: isFa ? 'اوراکل‌ها و مراجع' : 'Oracles' }
+            { id: 'all', label: isFa ? `همه (${dynamicMethods.length})` : `All (${dynamicMethods.length})` },
+            { id: 'retained_kv', label: isFa ? 'تخلیه کش (Retained KV)' : 'Retained KV' },
+            { id: 'active_attention', label: isFa ? 'توجه پویا بدون تخلیه [C✱]' : 'Active Attention [C✱]' },
+            { id: 'baseline', label: isFa ? 'ملاک‌های پایه' : 'Baselines' },
+            { id: 'oracle', label: isFa ? 'داورها و سقف' : 'Judges / Upper' }
           ].map(cat => (
             <button
               key={cat.id}
@@ -942,9 +908,53 @@ export const BenchmarkTab: React.FC<BenchmarkTabProps> = ({
             </div>
 
             <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
-              <span className="text-[11px] text-rose-400 font-bold block">{isFa ? 'نقاط ضعف و چرایی شکست:' : 'Weaknesses & Failure Mode:'}</span>
+              <span className="text-[11px] text-rose-400 font-bold block">{isFa ? 'نقاط ضعف و ملاحظات گارد v4.5:' : 'Weaknesses & Guarded Notes:'}</span>
               <p className="text-slate-300 leading-relaxed">{selectedMethod.weaknesses}</p>
             </div>
+          </div>
+
+          <div className="bg-slate-950 border border-indigo-500/30 rounded-xl p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2 py-0.5 rounded bg-indigo-950 border border-indigo-600/50 text-indigo-300 font-mono font-bold">
+                  PyTorch Implementation • gpt_with_kv_cache_optimized.py
+                </span>
+                {selectedMethod.rasbtMethodBasis && (
+                  <span className="text-[11px] text-slate-400 font-mono">{selectedMethod.rasbtMethodBasis}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const code = generateMethodOnOptimizedKvCache(selectedMethod.id, {
+                    model: activeModel,
+                    mHorizon,
+                    budgetPercent,
+                    sinkCount,
+                  });
+                  navigator.clipboard.writeText(code);
+                  setCopiedMethodPy(true);
+                  setTimeout(() => setCopiedMethodPy(false), 1800);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-mono cursor-pointer flex items-center gap-1"
+              >
+                {copiedMethodPy ? <Check className="w-3 h-3 text-emerald-400" /> : null}
+                <span>{copiedMethodPy ? (isFa ? 'کپی شد' : 'Copied') : (isFa ? 'کپی کد PyTorch' : 'Copy PyTorch Code')}</span>
+              </button>
+            </div>
+            <pre
+              dir="ltr"
+              className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 text-[11px] font-mono text-slate-200 overflow-x-auto max-h-64 text-left leading-relaxed custom-scrollbar"
+            >
+              <code>
+                {generateMethodOnOptimizedKvCache(selectedMethod.id, {
+                  model: activeModel,
+                  mHorizon,
+                  budgetPercent,
+                  sinkCount,
+                })}
+              </code>
+            </pre>
           </div>
         </div>
       )}
