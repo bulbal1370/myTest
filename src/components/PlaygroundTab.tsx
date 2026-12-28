@@ -689,7 +689,7 @@ export const PlaygroundTab: React.FC<PlaygroundTabProps> = ({
                 className="w-full accent-indigo-500 cursor-pointer"
               />
               <div className="flex flex-wrap gap-1">
-                {[15, 50, 128, 256, 500].map((mVal) => (
+                {[15, 50, 100, 128, 256, 500].map((mVal) => (
                   <button
                     key={mVal}
                     type="button"

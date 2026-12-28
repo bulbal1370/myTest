@@ -172,7 +172,7 @@ export const KVCacheArchitectureInspector: React.FC<KVCacheArchitectureInspector
     if (!selectedPaperKernel) return null;
     return generateMethodOnOptimizedKvCache(selectedPaperKernel.id, {
       model: activeModel,
-      mHorizon: 50,
+      mHorizon: 100,
       budgetPercent,
       sinkCount: slidingWindow.sinkSize
     });

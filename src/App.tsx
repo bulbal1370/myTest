@@ -70,7 +70,7 @@ export default function App() {
   const [customHasTools, setCustomHasTools] = useState<boolean>(false);
 
   // Shared Hyperparameters
-  const [mHorizon, setMHorizon] = useState<number>(50);
+  const [mHorizon, setMHorizon] = useState<number>(100);
   const [budgetPercent, setBudgetPercent] = useState<number>(20);
   const [intervention, setIntervention] = useState<InterventionScheme>('evict');
   const [metric, setMetric] = useState<DivergenceMetric>('kl');

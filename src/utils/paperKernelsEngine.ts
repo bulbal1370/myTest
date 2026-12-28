@@ -96,7 +96,7 @@ export function runAllAttachedPaperKernels(
   modelConfig: HFModelConfig,
   budgetPercent: number = 20,
   sinkCount: number = 4,
-  mHorizon: number = 50
+  mHorizon: number = 100
 ): PaperKernelResult[] {
   const simOut = runUnifiedOptimizedKvSimulation(
     sample,

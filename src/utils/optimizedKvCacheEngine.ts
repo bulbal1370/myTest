@@ -1349,7 +1349,7 @@ export function runUnifiedOptimizedKvSimulation(
   intervention: InterventionScheme = 'evict',
   metric: DivergenceMetric = 'kl',
   normalization: NormalizationMethod = 'max',
-  mHorizon: number = 50,
+  mHorizon: number = 100,
   budgetPercent: number = 20,
   sinkCount: number = 4,
   modelConfig: HFModelConfig = DEFAULT_HF_MODELS[0],
