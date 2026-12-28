@@ -2,22 +2,18 @@ import React, { useState, useRef, useEffect } from 'react';
 import { GLOSSARY_DICTIONARY } from '../data/glossaryData';
 import { GlossaryEntry } from '../types';
 import {
-  Sparkles,
   Lightbulb,
   FileCode,
   Target,
-  ExternalLink,
   HelpCircle,
   X,
-  BookOpen,
-  ArrowRight,
   Info
 } from 'lucide-react';
 
 interface ConceptTooltipProps {
-  term: string; // key in GLOSSARY_DICTIONARY
+  term: string;
   children?: React.ReactNode;
-  showIndicator?: boolean; // show subtle dashed underline
+  showIndicator?: boolean;
   className?: string;
   side?: 'top' | 'bottom' | 'auto';
   onExploreTerm?: (termId: string) => void;
@@ -28,8 +24,7 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
   children,
   showIndicator = true,
   className = '',
-  side = 'auto',
-  onExploreTerm
+  side = 'auto'
 }) => {
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [activeTermId, setActiveTermId] = useState<string>(term);
@@ -41,9 +36,8 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
 
   const triggerRef = useRef<HTMLSpanElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const closeTimeoutRef = useRef<any>(null);
+  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync active term when prop changes
   useEffect(() => {
     setActiveTermId(term);
   }, [term]);
@@ -53,30 +47,21 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
   const updatePosition = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const popoverWidth = 380;
-    const popoverHeight = 360;
+    const popoverWidth = 370;
+    const popoverHeight = 350;
 
     let placeAbove = true;
-    if (side === 'bottom') {
-      placeAbove = false;
-    } else if (side === 'top') {
-      placeAbove = true;
-    } else {
-      // auto: if there isn't enough space above, place below
-      placeAbove = rect.top >= popoverHeight + 20;
-    }
+    if (side === 'bottom') placeAbove = false;
+    else if (side === 'top') placeAbove = true;
+    else placeAbove = rect.top >= popoverHeight + 20;
 
     let left = rect.left + rect.width / 2 - popoverWidth / 2;
-    // Boundary checks
     if (left < 15) left = 15;
     if (left + popoverWidth > window.innerWidth - 15) {
       left = window.innerWidth - popoverWidth - 15;
     }
 
-    const top = placeAbove 
-      ? rect.top - 10 
-      : rect.bottom + 10;
-
+    const top = placeAbove ? rect.top - 10 : rect.bottom + 10;
     setPopoverPos({ top, left, placeAbove });
   };
 
@@ -89,8 +74,8 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
   const handleMouseLeave = () => {
     closeTimeoutRef.current = setTimeout(() => {
       setIsOpen(false);
-      setActiveTermId(term); // reset
-    }, 250);
+      setActiveTermId(term);
+    }, 220);
   };
 
   const handleClick = (e: React.MouseEvent) => {
@@ -124,7 +109,6 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
         </span>
       )}
 
-      {/* Popover Portal */}
       {isOpen && (
         <div
           ref={popoverRef}
@@ -135,30 +119,20 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
             top: popoverPos.placeAbove ? undefined : `${popoverPos.top}px`,
             bottom: popoverPos.placeAbove ? `${window.innerHeight - popoverPos.top}px` : undefined,
             left: `${popoverPos.left}px`,
-            width: '380px',
+            width: '370px',
             maxWidth: 'calc(100vw - 30px)',
             zIndex: 99999
           }}
-          className="rounded-2xl border border-indigo-500/40 bg-slate-950/95 backdrop-blur-xl shadow-2xl p-5 text-slate-200 text-xs animate-scaleIn pointer-events-auto select-text font-sans"
+          className="rounded-xl border border-white/[0.15] bg-[#11161F] shadow-2xl p-4 text-[#E6EDF3] text-xs pointer-events-auto select-text"
           dir="rtl"
         >
-          {/* Header */}
-          <div className="flex items-start justify-between border-b border-slate-800 pb-3 gap-2">
+          <div className="flex items-start justify-between border-b border-white/[0.08] pb-2.5 gap-2">
             <div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  {entry.categoryLabelFa}
-                </span>
-                {entry.pronunciation && (
-                  <span className="text-[10px] font-mono text-slate-400 dir-ltr">
-                    {entry.pronunciation}
-                  </span>
-                )}
+              <div className="text-[10px] font-mono text-indigo-300">
+                {entry.categoryLabelFa} {entry.pronunciation ? `• ${entry.pronunciation}` : ''}
               </div>
-              <h4 className="text-sm font-extrabold text-white mt-1">
-                {entry.termFa}
-              </h4>
-              <p className="text-[11px] font-mono text-slate-400 dir-ltr text-right">
+              <h4 className="text-sm font-bold text-white mt-0.5">{entry.termFa}</h4>
+              <p className="text-[11px] font-mono text-[#8B949E]" dir="ltr">
                 {entry.termEn}
               </p>
             </div>
@@ -167,68 +141,53 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
                 e.stopPropagation();
                 setIsOpen(false);
               }}
-              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
+              className="text-[#8B949E] hover:text-white p-1 rounded hover:bg-white/[0.06] cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="space-y-3.5 mt-3 max-h-[380px] overflow-y-auto pr-1">
-            {/* 1. به زبان ساده و روان */}
-            <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-3 space-y-1">
-              <span className="font-bold text-amber-300 flex items-center gap-1.5 text-xs">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>به زبان ساده یعنی چه؟</span>
+          <div className="space-y-2.5 mt-3 max-h-[340px] overflow-y-auto pr-1">
+            <div className="console-subpanel p-2.5 space-y-1">
+              <span className="font-semibold text-amber-300 flex items-center gap-1.5 text-[11px]">
+                <Info className="w-3.5 h-3.5" />
+                <span>توضیح ساده:</span>
               </span>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
-                {entry.simpleExplanationFa}
-              </p>
+              <p className="text-[#E6EDF3] leading-relaxed text-[11px]">{entry.simpleExplanationFa}</p>
             </div>
 
-            {/* 2. مثال ملموس و عینی */}
-            <div className="rounded-xl bg-emerald-950/20 border border-emerald-900/40 p-3 space-y-1">
-              <span className="font-bold text-emerald-300 flex items-center gap-1.5 text-xs">
-                <Lightbulb className="w-3.5 h-3.5 text-emerald-400" />
-                <span>مثال ملموس و روزمره:</span>
+            <div className="console-subpanel p-2.5 space-y-1">
+              <span className="font-semibold text-emerald-300 flex items-center gap-1.5 text-[11px]">
+                <Lightbulb className="w-3.5 h-3.5" />
+                <span>مثال:</span>
               </span>
-              <p className="text-emerald-200/90 leading-relaxed text-[11px]">
-                {entry.concreteExampleFa}
-              </p>
+              <p className="text-[#8B949E] leading-relaxed text-[11px]">{entry.concreteExampleFa}</p>
             </div>
 
-            {/* 3. جزئیات فنی و فرمول */}
-            <div className="rounded-xl bg-indigo-950/20 border border-indigo-900/40 p-3 space-y-1.5">
-              <span className="font-bold text-indigo-300 flex items-center gap-1.5 text-xs">
-                <FileCode className="w-3.5 h-3.5 text-indigo-400" />
-                <span>جزئیات فنی و دقیق علمی:</span>
+            <div className="console-subpanel p-2.5 space-y-1.5">
+              <span className="font-semibold text-indigo-300 flex items-center gap-1.5 text-[11px]">
+                <FileCode className="w-3.5 h-3.5" />
+                <span>فرمول و جزئیات فنی:</span>
               </span>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
-                {entry.technicalDetailsFa}
-              </p>
+              <p className="text-[#8B949E] leading-relaxed text-[11px]">{entry.technicalDetailsFa}</p>
               {entry.formulaOrSyntax && (
-                <div className="mt-1 font-mono text-[10px] bg-slate-950 p-2 rounded-lg border border-slate-800 text-indigo-300 dir-ltr text-center overflow-x-auto">
+                <div className="font-mono text-[10px] bg-[#090C10] p-2 rounded border border-white/[0.06] text-cyan-300 text-center overflow-x-auto" dir="ltr">
                   {entry.formulaOrSyntax}
                 </div>
               )}
             </div>
 
-            {/* 4. نقش در این رساله دکتری */}
-            <div className="rounded-xl bg-purple-950/20 border border-purple-900/40 p-3 space-y-1">
-              <span className="font-bold text-purple-300 flex items-center gap-1.5 text-xs">
-                <Target className="w-3.5 h-3.5 text-purple-400" />
-                <span>نقش در این پروژه دکتری (Future-KL):</span>
+            <div className="console-subpanel p-2.5 space-y-1">
+              <span className="font-semibold text-violet-300 flex items-center gap-1.5 text-[11px]">
+                <Target className="w-3.5 h-3.5" />
+                <span>نقش در پژوهش Future-KL:</span>
               </span>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
-                {entry.futureKlRoleFa}
-              </p>
+              <p className="text-[#8B949E] leading-relaxed text-[11px]">{entry.futureKlRoleFa}</p>
             </div>
 
-            {/* Related Terms (Interactive Pills) */}
             {entry.relatedTerms && entry.relatedTerms.length > 0 && (
-              <div className="pt-2 border-t border-slate-800/80">
-                <span className="text-[10px] text-slate-400 block mb-1.5">
-                  مفاهیم وابسته (کلیک برای مشاهده):
-                </span>
+              <div className="pt-2 border-t border-white/[0.07]">
+                <span className="text-[10px] text-[#8B949E] block mb-1.5">مفاهیم مرتبط:</span>
                 <div className="flex flex-wrap gap-1.5">
                   {entry.relatedTerms.map((relId) => {
                     const relEntry = GLOSSARY_DICTIONARY[relId];
@@ -240,7 +199,7 @@ export const ConceptTooltip: React.FC<ConceptTooltipProps> = ({
                           e.stopPropagation();
                           setActiveTermId(relId);
                         }}
-                        className="px-2 py-0.5 rounded-md text-[10px] bg-slate-900 hover:bg-indigo-600 text-slate-300 hover:text-white border border-slate-800 transition-colors"
+                        className="px-2 py-0.5 rounded text-[10px] bg-[#0B0F15] hover:bg-indigo-600 text-[#E6EDF3] hover:text-white border border-white/[0.08] cursor-pointer transition"
                       >
                         {relEntry.termFa.split('(')[0].trim()}
                       </button>

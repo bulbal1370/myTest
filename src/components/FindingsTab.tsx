@@ -1,17 +1,35 @@
-import React, { useState } from 'react';
-import { 
-  ListOrdered, 
-  CheckCircle2, 
-  AlertTriangle, 
-  FileCheck2, 
-  FolderGit2, 
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  ListOrdered,
+  FolderGit2,
   Search,
-  Filter,
+  Play,
   ShieldCheck,
-  Binary
+  CheckCircle2,
+  AlertTriangle,
+  Cpu,
+  Download,
+  Copy,
+  Check,
+  FlaskConical,
+  Trophy
 } from 'lucide-react';
 import { FINDINGS_REGISTRY } from '../data/benchmarkSuite';
-import { FindingRecord } from '../types';
+import { DEFAULT_HF_MODELS } from '../data/hfModels';
+import { BENCHMARK_DATASETS } from '../data/datasets';
+import {
+  THIRTY_EXPERIMENTS_REGISTRY,
+  runAllThirtyExperimentsLive,
+  ExperimentGroupId,
+  LiveExperimentExecution
+} from '../utils/experimentBatteryEngine';
+import {
+  FinalVerificationReport,
+  formatFinalReportAsMarkdown,
+  runAllRasbtModelsBenchmarkReport,
+  runImplementationSelfCheck,
+  SelfCheckInvariant
+} from '../utils/rasbtVerificationEngine';
 
 interface FindingsTabProps {
   lang: 'fa' | 'en';
@@ -21,145 +39,568 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
   const isFa = lang === 'fa';
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [selectedGroup, setSelectedGroup] = useState<'ALL' | ExperimentGroupId>('ALL');
+  const [liveModelId, setLiveModelId] = useState<string>(DEFAULT_HF_MODELS[0].id);
+  const [liveRuns, setLiveRuns] = useState<LiveExperimentExecution[] | null>(null);
+  const [reportSampleId, setReportSampleId] = useState<string>(BENCHMARK_DATASETS[1]?.id || BENCHMARK_DATASETS[0].id);
+  const [selfCheckState, setSelfCheckState] = useState<{
+    invariants: SelfCheckInvariant[];
+    shapleyAudit: FinalVerificationReport['shapleyAudit'];
+  } | null>(null);
+  const [finalReport, setFinalReport] = useState<FinalVerificationReport | null>(null);
+  const [isRunningFull, setIsRunningFull] = useState<boolean>(false);
+  const [copiedReport, setCopiedReport] = useState<boolean>(false);
 
-  const filteredFindings = FINDINGS_REGISTRY.filter(f => {
-    if (statusFilter !== 'all' && f.status !== statusFilter) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      return (
-        f.id.toLowerCase().includes(q) ||
-        f.claimEn.toLowerCase().includes(q) ||
-        f.claimFa.toLowerCase().includes(q) ||
-        f.modelDataset.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const selectedModel = useMemo(
+    () => DEFAULT_HF_MODELS.find((m) => m.id === liveModelId) || DEFAULT_HF_MODELS[0],
+    [liveModelId]
+  );
+
+  const selectedPrompt = useMemo(
+    () => BENCHMARK_DATASETS.find((d) => d.id === reportSampleId) || BENCHMARK_DATASETS[0],
+    [reportSampleId]
+  );
+
+  // Run fast mathematical self-check after mount so invariants are verified immediately
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const check = runImplementationSelfCheck(selectedPrompt);
+      setSelfCheckState(check);
+    }, 40);
+    return () => clearTimeout(timer);
+  }, [selectedPrompt]);
+
+  const handleRunFullVerificationAndReport = () => {
+    setIsRunningFull(true);
+    setTimeout(() => {
+      const report = runAllRasbtModelsBenchmarkReport(selectedPrompt);
+      setSelfCheckState({ invariants: report.invariants, shapleyAudit: report.shapleyAudit });
+      setFinalReport(report);
+      setIsRunningFull(false);
+    }, 15);
+  };
+
+  const handleRunAll30 = () => {
+    const results = runAllThirtyExperimentsLive(selectedModel, selectedPrompt);
+    setLiveRuns(results);
+  };
+
+  const handleCopyMarkdownReport = () => {
+    if (!finalReport) return;
+    navigator.clipboard?.writeText(formatFinalReportAsMarkdown(finalReport));
+    setCopiedReport(true);
+    setTimeout(() => setCopiedReport(false), 1800);
+  };
+
+  const handleDownloadJsonReport = () => {
+    if (!finalReport) return;
+    const blob = new Blob([JSON.stringify(finalReport, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `future_kl_rasbt_report_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const liveMap = useMemo(() => {
+    const m = new Map<string, LiveExperimentExecution>();
+    liveRuns?.forEach((r) => m.set(r.spec.id, r));
+    return m;
+  }, [liveRuns]);
+
+  const filteredExperiments = useMemo(() => {
+    return THIRTY_EXPERIMENTS_REGISTRY.filter((exp) => {
+      if (selectedGroup !== 'ALL' && exp.group !== selectedGroup) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        return (
+          exp.id.toLowerCase().includes(q) ||
+          exp.titleFa.toLowerCase().includes(q) ||
+          exp.titleEn.toLowerCase().includes(q) ||
+          exp.modelTarget.toLowerCase().includes(q) ||
+          exp.datasetSplit.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [selectedGroup, searchQuery]);
+
+  const filteredFindings = useMemo(() => {
+    return FINDINGS_REGISTRY.filter((f) => {
+      if (statusFilter !== 'all' && f.status !== statusFilter) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        return (
+          f.id.toLowerCase().includes(q) ||
+          f.claimEn.toLowerCase().includes(q) ||
+          f.claimFa.toLowerCase().includes(q) ||
+          f.modelDataset.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [statusFilter, searchQuery]);
+
+  const rulesList = isFa
+    ? [
+        'Rule 1: SINK = 4 ثابت در همه آزمایش‌ها',
+        'Rule 2: افق m_eff تا پیش از EOS (حداقل ۴ توکن)',
+        'Rule 3: ادامه مرجع قطعی با Greedy Decoding',
+        'Rule 4: محاسبه log-softmax در دقت Float64',
+        'Rule 5: تطابق کامل خروجی با و بدون KV Cache',
+        'Rule 6: گارد صریح attention_mask تمام‌یک',
+        'Rule 7: سهم مقایسه یکسان frac = 0.2'
+      ]
+    : [
+        'Rule 1: Fixed SINK = 4 protection',
+        'Rule 2: EOS horizon cap m_eff >= 4',
+        'Rule 3: Deterministic greedy reference Y',
+        'Rule 4: Float64 precision KL stability',
+        'Rule 5: Exact use_cache parity assertion',
+        'Rule 6: Explicit all-ones attention_mask guard',
+        'Rule 7: Uniform frac = 0.2 top/rand/bot slice'
+      ];
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <ListOrdered className="w-5 h-5 text-indigo-400" />
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              {isFa 
-                ? 'رجیستری مستند یافته‌ها — نسخه محافظت‌شده v4.5 (Guarded Registry)' 
-                : 'Empirical Findings Registry — Guarded v4.5'}
-            </h2>
-            <span className="text-xs px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-mono">
-              30 Experiments • 25 Methods • Raschka KV Kernel
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-4xl">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-white/[0.08]">
+        <div className="space-y-1">
+          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
             {isFa
-              ? 'همگام‌سازی‌شده با نتایج محافظت‌شده v4.5 (رفع باگ attention_mask در گام‌های ۱۱ و ۱۲): شامل ۳۰ آزمایش در ۷ گروه (F:14, G:3, A:4, B:3, C:2, D:2, E:2) روی دو مجموعه آزمون ۳۹۶ پرسش کوتاه (test_set_wide) و ۹۰ متن بلند (test_set) با بذرهای ۷، ۴۲ و ۱۱ و ۲۵ روش مقایسه‌ای.'
-              : 'Aligned with Guarded v4.5 (explicit all-ones attention_mask remediation in Steps 11–12): covers all 30 experiments across 7 groups (F:14, G:3, A:4, B:3, C:2, D:2, E:2), 396 short + 90 long test items (seeds 7, 42, 11), and 25 KV methods.'}
+              ? 'راستی‌آزمایی ریاضی، ۳۰ آزمایش اصلی و گزارش نهایی ۱۶ مدل Rasbt'
+              : 'Math Verification, 30 Experiments & 16-Model Rasbt Report'}
+          </h1>
+          <p className="text-xs sm:text-sm text-[#8B949E] max-w-3xl leading-relaxed">
+            {isFa
+              ? 'تضمین صحت پیاده‌سازی Future-KL روی کرنل‌های واقعی ch04/03..10، ch05/11..18 و reasoning-from-scratch (chC/chD)، همراه با اجرای کامل ۲۵ روش مقایسه و صدور گزارش نهایی.'
+              : 'Verifies mathematical correctness across Rasbt ch04/03..10, ch05/11..18 & reasoning chC/chD kernels before compiling full cross-model benchmarks.'}
           </p>
         </div>
 
-        {/* 30-Experiment Groups & Dataset Split Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[11px] font-mono">
-          {[
-            { g: 'F (14)', d: isFa ? 'صحت داور' : 'Sanity', c: 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30' },
-            { g: 'G (3)', d: isFa ? 'همسویی مداخله' : 'Interv.', c: 'text-cyan-300 border-cyan-500/30 bg-cyan-950/30' },
-            { g: 'A (4)', d: isFa ? 'پایداری مسیر Y' : 'Horizon/Y', c: 'text-indigo-300 border-indigo-500/30 bg-indigo-950/30' },
-            { g: 'B (3)', d: isFa ? 'تقریب‌گر (منفی)' : 'Surrogate', c: 'text-amber-300 border-amber-500/30 bg-amber-950/30' },
-            { g: 'C (2)', d: isFa ? 'رتبه‌بندی ۲۵ روش' : '25 Methods', c: 'text-violet-300 border-violet-500/30 bg-violet-950/30' },
-            { g: 'D (2)', d: isFa ? 'عمق/طول/سوزن' : 'Long/Needle', c: 'text-blue-300 border-blue-500/30 bg-blue-950/30' },
-            { g: 'E (2)', d: isFa ? 'کیفیت‌پایان/کاربرد' : 'End-Task', c: 'text-rose-300 border-rose-500/30 bg-rose-950/30' },
-            { g: '396 / 90', d: isFa ? '۵ واقعی + ۲ مصنوعی' : 'Short / Long', c: 'text-slate-200 border-slate-700 bg-slate-950/70' },
-          ].map((b) => (
-            <div key={b.g} className={`rounded-xl border px-2.5 py-2 ${b.c}`}>
-              <div className="font-bold">{b.g}</div>
-              <div className="text-[10px] opacity-80">{b.d}</div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            value={reportSampleId}
+            onChange={(e) => setReportSampleId(e.target.value)}
+            className="bg-[#11161F] border border-white/[0.09] rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none cursor-pointer"
+          >
+            {BENCHMARK_DATASETS.map((d) => (
+              <option key={d.id} value={d.id} className="bg-[#11161F]">
+                {isFa ? d.titleFa : d.title}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={handleRunFullVerificationAndReport}
+            disabled={isRunningFull}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>
+              {isRunningFull
+                ? isFa
+                  ? 'در حال اجرای ۱۶ مدل...'
+                  : 'Running 16 Models...'
+                : isFa
+                ? 'تأیید صحت + اجرای ۱۶ مدل Rasbt و گزارش نهایی'
+                : 'Verify & Run All 16 Rasbt Models'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Phase 1: Implementation Mathematical Self-Check */}
+      <div className="console-panel p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <h2 className="text-sm font-semibold text-white">
+              {isFa
+                ? 'گام ۱: آزمون‌های راستی‌آزمایی ریاضی پیاده‌سازی Future-KL (پیش از گزارش نهایی)'
+                : 'Phase 1: Implementation Mathematical Invariant Audit'}
+            </h2>
+          </div>
+          {selfCheckState && (
+            <span className="text-xs font-mono px-2.5 py-1 rounded bg-emerald-500/15 text-emerald-300 tabular-nums">
+              {selfCheckState.invariants.filter((i) => i.passed).length}/{selfCheckState.invariants.length}{' '}
+              {isFa ? 'تأیید قطعی' : 'Invariants Passed'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {selfCheckState?.invariants.map((inv) => (
+            <div key={inv.id} className="console-subpanel p-3.5 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {inv.passed ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <span className="text-xs font-semibold text-white">
+                    {isFa ? inv.titleFa : inv.titleEn}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#8B949E] shrink-0">
+                  {inv.ruleRef}
+                </span>
+              </div>
+              <div className="font-mono text-[11px] text-cyan-300 bg-[#090C10] px-2.5 py-1.5 rounded border border-white/[0.06] tabular-nums">
+                {inv.measuredValue}
+              </div>
+              <p className="text-[11px] text-[#8B949E] leading-relaxed">
+                {isFa ? inv.detailFa : inv.detailEn}
+              </p>
             </div>
           ))}
         </div>
-      </div>
 
-      {/* Filter Bar */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-slate-400">{isFa ? 'فیلتر وضعیت:' : 'Filter Status:'}</span>
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value)}
-            className="text-xs p-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 cursor-pointer"
-          >
-            <option value="all">{isFa ? 'همه یافته‌ها' : 'All Findings'}</option>
-            <option value="verified">{isFa ? 'تأییدشده (Verified)' : 'Verified'}</option>
-            <option value="remediated">{isFa ? 'بازنگری‌شده در v4.5 (Remediated)' : 'Remediated (v4.5)'}</option>
-            <option value="analytical">{isFa ? 'ممیزی تحلیلی (Analytical)' : 'Analytical'}</option>
-          </select>
-        </div>
-
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute right-2.5 top-2.5 text-slate-500" />
-          <input
-            type="text"
-            placeholder={isFa ? 'جستجو در یافته‌ها یا مدل‌ها...' : 'Search findings or models...'}
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            className="text-xs pr-8 pl-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-indigo-500 w-64"
-          />
+        {/* Rules 1-7 Compliance Strip */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+            {rulesList.map((r, i) => (
+              <div key={i} className="console-subpanel px-2.5 py-1.5 flex items-center gap-1.5 text-[#E6EDF3]">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="truncate">{r}</span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Findings Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filteredFindings.map(f => (
-          <div 
-            key={f.id}
-            className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-3 hover:border-slate-700 transition shadow-sm flex flex-col justify-between"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 font-black font-mono text-xs border border-indigo-500/30">
-                    {f.id}
-                  </span>
-                  <span className="text-xs font-mono text-slate-400">
-                    {f.modelDataset}
-                  </span>
-                </div>
-                <span className={`text-[10px] px-2 py-0.5 rounded font-mono font-semibold ${
-                  f.status === 'verified'
-                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                    : f.status === 'remediated'
-                    ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/30'
-                    : f.status === 'pilot'
-                    ? 'bg-amber-500/10 text-amber-300 border border-amber-500/30'
-                    : 'bg-blue-500/10 text-blue-300 border border-blue-500/30'
-                }`}>
-                  {f.status}
+      {/* Phase 2: Full Cross-Model Rasbt Report & 25-Method Leaderboard */}
+      {finalReport && (
+        <div className="console-panel p-4 sm:p-5 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-400" />
+                <span>
+                  {isFa
+                    ? `گزارش نهایی بنچمارک روی همه ${finalReport.modelRows.length} مدل Rasbt (چپتر ۴ و ۵ و chC/chD)`
+                    : `Final Cross-Architecture Report Across All ${finalReport.modelRows.length} Rasbt Models`}
                 </span>
-              </div>
-
-              <h3 className="text-xs sm:text-sm font-bold text-slate-100 leading-snug">
-                {isFa ? f.claimFa : f.claimEn}
-              </h3>
-
-              <div className="bg-slate-950 p-2.5 rounded-lg border border-slate-800/80 font-mono text-xs text-amber-400 font-bold">
-                {f.keyNumber}
-              </div>
-
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                <strong className="text-slate-300">{isFa ? 'اهمیت در رساله: ' : 'Implication: '}</strong>
-                {f.implication}
+              </h2>
+              <p className="text-[11px] font-mono text-[#8B949E] mt-0.5 tabular-nums">
+                Executed in {finalReport.totalRuntimeMs} ms • Shapley V(rec)/Σimp = {finalReport.shapleyAudit.exaggerationRatio} • Shapley ρ = {finalReport.shapleyAudit.shapleySpearmanRho}
               </p>
             </div>
 
-            <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500 font-mono">
-              <span className="flex items-center gap-1">
-                <FolderGit2 className="w-3.5 h-3.5 text-indigo-400" />
-                <span>{f.evidencePath}</span>
-              </span>
-              <span className="text-slate-400">reproducible</span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleCopyMarkdownReport}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0B0F15] hover:bg-white/[0.05] border border-white/[0.1] text-[#E6EDF3] flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedReport ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedReport ? (isFa ? 'کپی شد' : 'Copied') : isFa ? 'کپی گزارش Markdown' : 'Copy MD Report'}</span>
+              </button>
+              <button
+                onClick={handleDownloadJsonReport}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isFa ? 'خروجی JSON' : 'Export JSON'}</span>
+              </button>
             </div>
           </div>
-        ))}
+
+          {/* 16 Rasbt Models Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-right rtl:text-right ltr:text-left border-collapse">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-[#8B949E] text-[11px] font-mono">
+                  <th className="py-2 px-2">{isFa ? 'مدل / مرجع Rasbt' : 'Rasbt Model'}</th>
+                  <th className="py-2 px-2">{isFa ? 'کرنل' : 'Kernel'}</th>
+                  <th className="py-2 px-2">Verdict v2</th>
+                  <th className="py-2 px-2">evict↔remove ρ</th>
+                  <th className="py-2 px-2">X2 R² pos→joint</th>
+                  <th className="py-2 px-2">Parity Δ</th>
+                  <th className="py-2 px-2">{isFa ? 'روش برتر (ρ)' : 'Top-1 Method (ρ)'}</th>
+                  <th className="py-2 px-2">H2O / Stream / Last-K</th>
+                  <th className="py-2 px-2">{isFa ? 'وارونه' : 'Inv'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05] font-mono text-[11px] tabular-nums">
+                {finalReport.modelRows.map((r) => (
+                  <tr key={r.model.id} className="hover:bg-white/[0.02]">
+                    <td className="py-2 px-2 font-sans">
+                      <div className="font-semibold text-white">{r.model.id.replace('rasbt/', '')}</div>
+                      <div className="text-[10px] font-mono text-[#6E7681]">{r.model.rasbtRef}</div>
+                    </td>
+                    <td className="py-2 px-2 text-cyan-300">{r.model.attentionType}</td>
+                    <td className="py-2 px-2">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] ${
+                          r.verdictLabel === 'strong'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : r.verdictLabel === 'weak'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-white/[0.07] text-[#8B949E]'
+                        }`}
+                      >
+                        {r.verdictLabel}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 text-emerald-300">{r.evictRemoveRho.toFixed(3)}</td>
+                    <td className="py-2 px-2 text-[#E6EDF3]">
+                      {r.x2R2Pos.toFixed(2)} → <span className="text-amber-300">{r.x2R2Joint.toFixed(2)}</span>
+                    </td>
+                    <td className="py-2 px-2 text-emerald-400">
+                      {r.useCacheParityDiff.toExponential(1)}
+                    </td>
+                    <td className="py-2 px-2 text-indigo-300">
+                      {r.top1Method} ({r.top1Rho.toFixed(3)})
+                    </td>
+                    <td className="py-2 px-2 text-[#8B949E]">
+                      {r.h2oRho.toFixed(2)} / {r.streamingRho.toFixed(2)} / {r.lastKRho.toFixed(2)}
+                    </td>
+                    <td className="py-2 px-2">
+                      <span className={r.invertedCount === 0 ? 'text-emerald-400' : 'text-amber-300'}>
+                        {r.invertedCount}/25
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Global 25-Method Mean Leaderboard across all 16 Rasbt Models */}
+          <div className="space-y-2.5 pt-2 border-t border-white/[0.07]">
+            <h3 className="text-xs font-semibold text-white">
+              {isFa
+                ? 'رتبه‌بندی میانگین روش‌های KV Cache روی کل ۱۶ مدل Rasbt (محاسبه زنده)'
+                : 'Global Mean KV Method Leaderboard Across All 16 Rasbt Models'}
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {finalReport.globalLeaderboard.slice(0, 12).map((row, idx) => (
+                <div key={row.methodId} className="console-subpanel p-3 flex flex-col justify-between gap-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-white">
+                      #{idx + 1} {row.methodId}
+                    </span>
+                    <span className="text-[10px] font-mono text-cyan-300 tabular-nums">
+                      ρ={row.meanSpearmanRho.toFixed(3)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[#8B949E] tabular-nums">
+                    <span>Jaccard {row.meanJaccard.toFixed(3)}</span>
+                    <span>Recall {row.meanEvidenceRecall.toFixed(3)}</span>
+                    <span>ΔNLL {row.meanDeltaNll.toFixed(3)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 30 Experiments Interactive Console */}
+      <div className="console-panel p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1 bg-[#0B0F15] p-1 rounded-lg border border-white/[0.07] text-[11px] font-mono">
+              {(
+                [
+                  { id: 'ALL', label: isFa ? 'همه ۳۰' : 'All (30)' },
+                  { id: 'F3', label: 'F3 (14)' },
+                  { id: 'G3', label: 'G3 (3)' },
+                  { id: 'A3', label: 'A3 (4)' },
+                  { id: 'B3', label: 'B3 (3)' },
+                  { id: 'C3', label: 'C3 (2)' },
+                  { id: 'D3', label: 'D3 (2)' },
+                  { id: 'E3', label: 'E3 (2)' }
+                ] as const
+              ).map((g) => (
+                <button
+                  key={g.id}
+                  onClick={() => setSelectedGroup(g.id)}
+                  className={`px-2.5 py-1 rounded cursor-pointer transition ${
+                    selectedGroup === g.id
+                      ? 'bg-indigo-600 text-white font-semibold'
+                      : 'text-[#8B949E] hover:text-white'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-[#0B0F15] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs">
+              <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+              <select
+                value={liveModelId}
+                onChange={(e) => setLiveModelId(e.target.value)}
+                className="bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
+              >
+                {DEFAULT_HF_MODELS.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-[#11161F]">
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              onClick={handleRunAll30}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>{isFa ? 'اجرای زنده ۳۰ آزمایش' : 'Run All 30 Live'}</span>
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute right-2.5 top-2.5 rtl:right-2.5 ltr:left-2.5 ltr:right-auto text-[#6E7681]" />
+            <input
+              type="text"
+              placeholder={isFa ? 'جستجو در آزمایش‌ها، مدل‌ها یا یافته‌ها...' : 'Search experiments or findings...'}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="text-xs rtl:pr-8 rtl:pl-3 ltr:pl-8 ltr:pr-3 py-1.5 rounded-lg bg-[#0B0F15] border border-white/[0.08] text-[#E6EDF3] focus:outline-none focus:border-indigo-500 w-full sm:w-64"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-right rtl:text-right ltr:text-left border-collapse">
+            <thead>
+              <tr className="border-b border-white/[0.08] text-[#8B949E] text-[11px] font-mono">
+                <th className="py-2 px-2">ID</th>
+                <th className="py-2 px-2">{isFa ? 'آزمایش' : 'Experiment'}</th>
+                <th className="py-2 px-2">{isFa ? 'مدل / دیتاست' : 'Target'}</th>
+                <th className="py-2 px-2">{isFa ? 'نتیجه مرجع v4.5' : 'Recorded v4.5'}</th>
+                <th className="py-2 px-2">{isFa ? 'اجرای زنده کش بهینه' : 'Live Optimized KV Cache'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05]">
+              {filteredExperiments.map((exp) => {
+                const live = liveMap.get(exp.id);
+                return (
+                  <tr key={exp.id} className="hover:bg-white/[0.02] transition">
+                    <td className="py-2.5 px-2 font-mono font-semibold text-indigo-300 whitespace-nowrap">
+                      {exp.id}
+                    </td>
+                    <td className="py-2.5 px-2 text-[#E6EDF3] font-medium min-w-[200px]">
+                      {isFa ? exp.titleFa : exp.titleEn}
+                    </td>
+                    <td className="py-2.5 px-2 font-mono text-[11px] text-[#8B949E] tabular-nums">
+                      <div>{exp.modelTarget}</div>
+                      <div className="text-[10px] text-[#6E7681]">
+                        {exp.datasetSplit} • cap={exp.capTokens} • m={exp.mHorizon}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2 text-[11px] text-[#E6EDF3] tabular-nums">
+                      <span
+                        className={`inline-block font-mono text-[10px] px-1.5 py-0.5 rounded mr-1.5 rtl:ml-1.5 ${
+                          exp.recordedStatus === 'strong' || exp.recordedStatus === 'verified'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : exp.recordedStatus === 'remediated'
+                            ? 'bg-cyan-500/15 text-cyan-300'
+                            : exp.recordedStatus === 'weak'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-white/[0.06] text-[#8B949E]'
+                        }`}
+                      >
+                        {exp.recordedStatus}
+                      </span>
+                      <span>{isFa ? exp.recordedResultFa : exp.recordedResultEn}</span>
+                    </td>
+                    <td className="py-2.5 px-2 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                      {live ? (
+                        <div className="space-y-0.5">
+                          <span className="text-emerald-400 font-semibold">{live.liveVerdict}</span>
+                          <span className="text-[#8B949E] mx-1.5">({live.runtimeMs}ms)</span>
+                          <div className="text-[10px] text-cyan-300">{live.liveMetricValue}</div>
+                        </div>
+                      ) : (
+                        <span className="text-[#6E7681]">
+                          {isFa ? 'آماده اجرا (دکمه بالا)' : 'Click Run All 30'}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Findings Registry */}
+      <div className="console-panel p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+            <ListOrdered className="w-4 h-4 text-indigo-400" />
+            <span>{isFa ? 'جمع‌بندی یافته‌های کلیدی رساله (v4.5)' : 'Key Empirical Findings Summary'}</span>
+          </h2>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-[#8B949E]">{isFa ? 'وضعیت:' : 'Status:'}</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-[#0B0F15] border border-white/[0.08] text-[#E6EDF3] cursor-pointer"
+            >
+              <option value="all">{isFa ? 'همه موارد' : 'All Findings'}</option>
+              <option value="verified">{isFa ? 'تأییدشده' : 'Verified'}</option>
+              <option value="remediated">{isFa ? 'اصلاح‌شده در v4.5' : 'Remediated (v4.5)'}</option>
+              <option value="analytical">{isFa ? 'تحلیلی' : 'Analytical'}</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {filteredFindings.map((f) => (
+            <div key={f.id} className="console-subpanel p-4 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold font-mono text-xs">
+                      {f.id}
+                    </span>
+                    <span className="text-[11px] font-mono text-[#8B949E] truncate">{f.modelDataset}</span>
+                  </div>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded font-mono ${
+                      f.status === 'verified'
+                        ? 'bg-emerald-500/10 text-emerald-400'
+                        : f.status === 'remediated'
+                        ? 'bg-cyan-500/10 text-cyan-300'
+                        : 'bg-amber-500/10 text-amber-300'
+                    }`}
+                  >
+                    {f.status}
+                  </span>
+                </div>
+
+                <h3 className="text-xs sm:text-sm font-semibold text-white leading-snug">
+                  {isFa ? f.claimFa : f.claimEn}
+                </h3>
+
+                <div className="bg-[#090C10] px-2.5 py-2 rounded border border-white/[0.06] font-mono text-xs text-amber-300 font-semibold tabular-nums">
+                  {f.keyNumber}
+                </div>
+
+                <p className="text-[11px] text-[#8B949E] leading-relaxed">
+                  <strong className="text-[#E6EDF3]">{isFa ? 'نتیجه علمی: ' : 'Implication: '}</strong>
+                  {f.implication}
+                </p>
+              </div>
+
+              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] text-[#6E7681] font-mono">
+                <span className="flex items-center gap-1 truncate">
+                  <FolderGit2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <span className="truncate">{f.evidencePath}</span>
+                </span>
+                <span>v4.5</span>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

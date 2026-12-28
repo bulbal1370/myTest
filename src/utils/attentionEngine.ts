@@ -166,6 +166,126 @@ recent_k, recent_v = cache_k[:, :, ptr_cur - (budget - 4):ptr_cur], ...`,
     explanationEn:
       'In guarded v4.5, StreamingLLM fell from bogus pre-guard #1 (0.652) to #9 (3-model mean 0.136).',
   },
+  swat: {
+    repo: 'SWAT (ICLR 2025 / arXiv)',
+    paper: 'SWAT: Sigmoid + Balanced ALiBi + RoPE Sliding Window',
+    pythonCode: `scores = (q @ cache_k[:, start:ptr_cur].transpose(-1, -2)) / sqrt(d)
+weights = torch.sigmoid(scores + balanced_alibi_slopes * dist)
+out = weights @ cache_v[:, start:ptr_cur]`,
+    explanationFa:
+      'جایگزینی Softmax با Sigmoid و استفاده از ALiBi متوازن (+ و -) در پنجره لغزان، مشکل انباشت مصنوعی روی Attention Sink را برطرف می‌کند.',
+    explanationEn:
+      'Replaces Softmax with Sigmoid and balanced +/- ALiBi slopes inside SWA to eliminate Attention Sink concentration.',
+  },
+  mamba_s6: {
+    repo: 'github.com/state-spaces/mamba (Gu & Dao, 2024)',
+    paper: 'Mamba S6: Selective State Space Model O(N)',
+    pythonCode: `delta_t = F.softplus(W_delta(x_t))
+h_t = torch.exp(delta_t * A) * h_prev + (delta_t * B_t) * x_t
+y_t = h_t @ C_t`,
+    explanationFa:
+      'محاسبه پارامترهای انتخابی Δ_t، B_t و C_t از ورودی و فشرده‌سازی تاریخچه در حالت ثابت h_t بدون نیاز به رشد KV Cache.',
+    explanationEn:
+      'Input-selective Δ_t, B_t, C_t recurrence compressing history into fixed O(1) hidden state h_t without growing KV Cache.',
+  },
+  minicache: {
+    repo: 'MiniCache (NeurIPS 2024)',
+    paper: 'Cross-Layer SLERP Merging + 5% Unmergeable Tokens',
+    pythonCode: `u1, u2 = F.normalize(k_l, dim=-1), F.normalize(k_next, dim=-1)
+omega = torch.acos((u1 * u2).sum(-1, keepdim=True).clamp(-0.9999, 0.9999))
+k_merged = (sin(0.5*omega)*u1 + sin(0.5*omega)*u2) / sin(omega) * mean_norm`,
+    explanationFa:
+      'ادغام بردارهای KV لایه‌های میانی و عمیق با درون‌یابی کروی SLERP روی جهت و نگهداری ۵٪ Tokenهای غیرقابل ادغام.',
+    explanationEn:
+      'Spherical SLERP merges mid-deep KV layers by interpolating unit directions while retaining γ=5% outlier slots.',
+  },
+  cake: {
+    repo: 'CAKE (ICLR 2025)',
+    paper: 'Spatial Entropy H × Temporal Variance V Cascading Eviction',
+    pythonCode: `H = -(p * p.log()).sum(-1).mean()
+V = p.var(dim=-2).mean(-1)
+score = p.mean(-2) + gamma * V  # budget proportional to H * V`,
+    explanationFa:
+      'تخصیص لایه‌ای بودجه KV بر اساس حاصل‌ضرب Entropy فضایی و واریانس زمانی توجه به همراه نمره‌دهی mean + γ·var.',
+    explanationEn:
+      'Cascading layer KV budget proportional to Spatial Entropy × Temporal Variance with mean + γ·var eviction.',
+  },
+  lazy_eviction: {
+    repo: 'LazyEviction (2025)',
+    paper: 'Temporal Interval Regularity & Max Recurrence Interval (MRI)',
+    pythonCode: `scores = (h1_cumulative + h2_recent) / (1.0 + lam * max_recurrence_interval)
+# Evict periodically every W lag steps to catch recurring needle tokens`,
+    explanationFa:
+      'به‌جای حذف فوری در هر گام، تخلیه تا پنجره W به‌تاخیر می‌افتد و Tokenها با بیشینه فاصله بازگشت توجه (MRI) وزن‌دهی می‌شوند.',
+    explanationEn:
+      'Delays pruning over W lag steps and scores entries using Max Recurrence Interval (MRI) so returning keys survive.',
+  },
+  keydiff: {
+    repo: 'KEYDIFF (2025)',
+    paper: 'Anchor Cosine Dissimilarity (FlashAttention-Safe)',
+    pythonCode: `k_unit = F.normalize(cache_k[0, :ptr_cur], dim=-1)
+anchor = F.normalize(k_unit.mean(dim=0, keepdim=True), dim=-1)
+keep_idx = torch.topk(1.0 - (k_unit @ anchor.T).squeeze(), k=budget).indices`,
+    explanationFa:
+      'انتخاب کلیدهای متمایز با ناهمسانی کسینوسی نسبت به میانگین کلیدها؛ کاملاً سازگار با FlashAttention و هزینه خطی O(N).',
+    explanationEn:
+      'FlashAttention-compatible O(N) key diversity pruning keeping keys maximally dissimilar to the mean unit anchor.',
+  },
+  hashevict: {
+    repo: 'HashEvict (2025)',
+    paper: 'Pre-Attention SimHash LSH Binary Hamming Matching',
+    pythonCode: `q_bits = (q_last @ simhash_planes) >= 0
+k_bits = (cache_k[0, :ptr_cur] @ simhash_planes) >= 0
+hamming_sim = (q_bits == k_bits).sum(dim=-1)`,
+    explanationFa:
+      'نگاشت باینری کلیدها و پرسمان با SimHash و انتخاب پیش‌ازتوجه بر پایه شباهت همینگ روی سخت‌افزارهای محدود.',
+    explanationEn:
+      'Compact SimHash LSH bit signatures rank keys by Hamming similarity prior to exact attention softmax.',
+  },
+  paged_attention: {
+    repo: 'vLLM PagedAttention (SOSP 2023)',
+    paper: 'Non-Contiguous Virtual Memory Block Table + CoW Sharing',
+    pythonCode: `blk_id, offset = divmod(logical_token_idx, page_size)
+phys_page = block_table[seq_id][blk_id]
+k_slot = physical_k_cache[phys_page, offset]`,
+    explanationFa:
+      'تقسیم KV Cache به صفحات فیزیکی کوچک (مثلاً ۸ یا ۱۶ توکن) و اشتراک Copy-on-Write برای حذف کامل تکه-تکه‌شدن VRAM.',
+    explanationEn:
+      'Virtual memory paging splits KV cache into fixed physical pages with Copy-on-Write shared prefixes.',
+  },
+  shadowkv: {
+    repo: 'ShadowKV (ICLR 2025)',
+    paper: 'Pre-RoPE SVD Keys + Landmarks on GPU + CPU Values',
+    pythonCode: `q_scores = q_rope @ gpu_landmarks.T
+top_pages = torch.topk(q_scores, k=sparse_budget).indices
+v_fetched = cpu_v_offload[top_pages].to("cuda", non_blocking=True)`,
+    explanationFa:
+      'نگهداری کلیدهای فشرده SVD پیش از RoPE و Landmarkها روی GPU در کنار انتقال بردارهای سنگین Value به حافظه CPU.',
+    explanationEn:
+      'Retains compressed pre-RoPE SVD keys & landmarks in GPU VRAM while streaming only top-k needed Value vectors from CPU.',
+  },
+  tailorkv: {
+    repo: 'TailorKV (2025)',
+    paper: 'Hybrid 1-Bit Layer Quantization vs Sparse CPU Offload',
+    pythonCode: `if layer_attn_density > thresh:
+    k_comp = torch.sign(cache_k[:, :ptr_cur])  # 1-bit quantization
+else:
+    k_comp = cache_k[:, :ptr_cur].cpu()        # sparse CPU offload`,
+    explanationFa:
+      'هدایت لایه‌های متراکم به فشرده‌سازی ۱ بیتی و لایه‌های پراکنده به انتقال گزینشی CPU برای بیشینه صرفه‌جویی حافظه.',
+    explanationEn:
+      'Routes dense-attention layers to 1-bit quantization and sparse layers to CPU top-k offloading.',
+  },
+  infinigen: {
+    repo: 'InfiniGen (OSDI 2024)',
+    paper: 'SVD Skewing + Cross-Layer Speculative KV Prefetch',
+    pythonCode: `approx_attn = (q_prev_layer @ U_skew) @ k_cpu_skewed.T
+prefetch_idx = torch.topk(approx_attn, k=prefetch_budget).indices`,
+    explanationFa:
+      'استفاده از Query لایه قبلی روی نمایش SVD برای پیش‌بینی و پیش‌واکشی ستون‌های حیاتی KV لایه بعد از حافظه CPU.',
+    explanationEn:
+      'Speculatively prefetches crucial CPU KV columns for layer L using SVD-skewed queries from layer L−1.',
+  },
 };
 
 export function generateLayerHeadAttention(

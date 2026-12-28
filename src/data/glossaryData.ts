@@ -89,7 +89,7 @@ export const GLOSSARY_DICTIONARY: Record<string, GlossaryEntry> = {
     category: 'architecture',
     categoryLabelFa: 'معماری مدرن LLM',
     categoryLabelEn: 'Modern LLM Architecture',
-    simpleExplanationFa: 'معماری بهینه‌سازی شده در مدل‌های زبانی نوین (مانند Qwen2.5 و Llama-3) که در آن چندین سر پرسمان (Query) از یک سر مشترک کلید و مقدار (KV) استفاده می‌کنند.',
+    simpleExplanationFa: 'معماری بهینه‌سازی شده در مدل‌های زبانی نوین (مانند Qwen3، OLMo3 و Gemma3 در فصل‌های ch04/04 و ch05) که در آن چندین سر پرسمان (Query) از یک سر مشترک کلید و مقدار (KV) استفاده می‌کنند.',
     simpleExplanationEn: 'Architecture where multiple Query heads share a single Key-Value head, slashing KV cache memory footprint.',
     technicalDetailsFa: 'نسبت اشتراک GQA با فاکتور H_q / H_kv تعریف می‌شود. این ساختار مصرف حافظه VRAM را به طور چشمگیری کاهش داده و با مکانیسم‌های تخلیه کش سازگاری بالایی دارد.',
     technicalDetailsEn: 'Groups multiple Query heads per KV head, reducing memory bandwidth requirements during tensor retrieval.',

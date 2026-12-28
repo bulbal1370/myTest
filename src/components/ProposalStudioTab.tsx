@@ -1,19 +1,11 @@
 import React, { useState } from 'react';
-import { 
-  FileText, 
-  Copy, 
-  Check, 
-  Download, 
-  BookOpen, 
-  GraduationCap, 
-  CheckCircle2, 
+import {
+  Copy,
+  Check,
+  Download,
+  CheckCircle2,
   HelpCircle,
-  Lightbulb,
-  ShieldAlert,
-  ChevronDown,
-  ChevronUp,
-  FileCode2,
-  Sparkles
+  FileCode2
 } from 'lucide-react';
 import { RESEARCH_QUESTIONS } from '../data/benchmarkSuite';
 
@@ -25,23 +17,22 @@ export const ProposalStudioTab: React.FC<ProposalStudioTabProps> = ({ lang }) =>
   const isFa = lang === 'fa';
   const [copiedType, setCopiedType] = useState<'md' | 'tex' | null>(null);
   const [selectedTitleIndex, setSelectedTitleIndex] = useState<number>(0);
-  const [expandedSection, setExpandedSection] = useState<string>('rqs');
 
   const proposedTitles = [
     {
       titleFa: 'برآورد علّی کاربردپذیری آینده توکن‌ها برای مدیریت حافظه محدود KV در مدل‌های زبانی خودبازگشتی',
       titleEn: 'Causal Future-Utility Estimation for Memory-Bounded Language Model Inference in Autoregressive Transformers',
-      focus: 'ترکیبی: سیستم و نظریه (پیشنهادی و جامع‌ترین)'
+      focus: isFa ? 'ترکیبی: سیستم و نظریه (پیشنهادی)' : 'Systems & Theory (Recommended)'
     },
     {
-      titleFa: 'سنجش حساسیت توزیع آینده (Future-KL): ساخت اوراکل علّی و تقطیر سیاست‌های تخلیه بلادرنگ کش KV',
-      titleEn: 'Future-Distribution Sensitivity Attribution: Constructing Causal Oracles and Distilling Real-Time KV-Cache Eviction Policies',
-      focus: 'تفسیرپذیری و یادگیری سیاست (Machine Learning & Interpretability)'
+      titleFa: 'سنجش حساسیت توزیع آینده (Future-KL): ساخت داور مرجع و ممیزی سیاست‌های تخلیه کش KV',
+      titleEn: 'Future-Distribution Sensitivity Attribution: Constructing Reference Judges and Auditing KV-Cache Eviction Policies',
+      focus: isFa ? 'ارزیابی و یادگیری سیاست' : 'Policy Evaluation & Interpretability'
     },
     {
-      titleFa: 'مدیریت بهینه حافظه در مدل‌های زبانی با تکیه بر واگرایی آینده و مقاومت در برابر تکه‌تکه‌شدن زیرتوکن‌ها',
+      titleFa: 'مدیریت حافظه KV Cache با تکیه بر واگرایی آینده و پایداری در برابر خردشدن زیرتوکن‌ها',
       titleEn: 'Robust KV-Cache Retention via Future-Distribution Divergence: Overcoming Subtoken Fragmentation in Multilingual LLMs',
-      focus: 'تمرکز بر زبان فارسی و چندزبانه (Cross-Lingual & NLP)'
+      focus: isFa ? 'تمرکز بر فارسی و چندزبانه' : 'Cross-Lingual & Persian NLP'
     }
   ];
 
@@ -53,69 +44,43 @@ ${proposedTitles[selectedTitleIndex].titleFa}
 
 ---
 
-### ۱. بیان مسئله و شکاف پژوهش (Problem Statement & Research Gap)
-مدل‌های زبانی بزرگ (LLMs) در پردازش زمینه‌های بلند (Long Context) با گلوگاه شدید حافظه در کش کلید-مقدار (KV-Cache) مواجه هستند. با افزایش طول دنباله ورودی، مصرف حافظه پردازنده گرافیکی رشد خطی داشته و به محدودیت حافظه (OOM) منجر می‌شود.
+### ۱. بیان مسئله و شکاف پژوهش
+مدل‌های زبانی بزرگ (LLMs) در پردازش متن‌های بلند با گلوگاه حافظه KV Cache روبه‌رو هستند. با افزایش طول ورودی، مصرف VRAM به‌صورت خطی رشد می‌کند و حذف نادرست Tokenها به افت کیفیت منجر می‌شود. ۲۵ روش موجود (از H2O و SnapKV تا LUKV، KVzip و Palu) معمولاً بر پایه تخمین‌های مبتنی بر Attention عمل می‌کنند، بدون آنکه معیار مرجع مستقیمی اهمیت واقعی هر Token را در ادامه تولید بسنجد.
 
-روش‌های کنونی ادبیات (۲۵ روش از H2O و SnapKV تا LUKV، KVzip و Palu) معمولاً بر پروکسی‌های اکتشافی گذشته‌نگر تکیه می‌کنند، بدون آنکه معیار مرجع مستقیمی اهمیت واقعی توکن‌ها را در ادامه مسیر بسنجد.
-
-### ۲. پرسش‌های پژوهشی و یافته‌های محافظت‌شده (Guarded v4.5)
-- **RQ1 (X2 & F3-v2):** آیا داور Future-KL اهمیت علّی واقعی توکن‌ها را از جایگاه و نویز تفکیک می‌کند؟ (با رفع باگ attention_mask، $R^2_{\\text{pos}}$ از ۰.۸۹۱ به ۰.۰۹۰ افت کرد و $R^2_{\\text{both}}=0.487$ شد؛ ۶ قوی، ۵ ضعیف، ۳ بی‌اثر و ۰ واژگونی).
-- **RQ2 (X6 & §6.16):** آیا داورهای حذف فیزیکی (remove) و تخلیه کش (evict) همگرا هستند؟ (با گارد ماسک، همبستگی evict↔remove به $\\rho = 0.882$ و در ۲۲ روش به $\\rho = 0.980$ با صفر تغییر علامت رسید).
-- **RQ3 (§6.5):** آیا هیچ‌یک از ۲۵ روش شناخته‌شده به داور نزدیک می‌شوند؟ (۰ از ۲۵ روش وارونه؛ StreamingLLM از رتبه ۱ به ۹ سقوط کرد؛ Last-K بر ۴/۴/۶ روش غلبه دارد و LUKV با میانگین ۰.۲۹۳ صدرنشین است که با $\\rho \\ge 0.70$ فاصله دارد).
-- **RQ4 (§7.4–7.6):** آیا تقریب‌گر یادگیرنده سبک می‌تواند جایگزین قاعده تازگی شود؟ (یافته منفی سازنده روی ۵۶ پرسش: تازگی ۰.۹۵۵ > BiGRU ۰.۹۴۶ > MLP ۰.۹۳۴ > GBM ۰.۸۷۲؛ بنابراین ارزش Future-KL به‌عنوان **ابزار اندازه‌گیری و توصیف رفتار روش‌ها** تثبیت می‌شود).
+### ۲. پرسش‌های پژوهشی و یافته‌های نسخه v4.5
+- **RQ1 (X2 & F3-v2):** آیا داور Future-KL اهمیت واقعی محتوا را از جایگاه و نویز جدا می‌کند؟ (با رفع باگ attention_mask، $R^2_{\\text{pos}}$ از ۰.۸۹۱ به ۰.۰۹۰ افت کرد و $R^2_{\\text{both}}=0.487$ شد؛ ۶ قوی، ۵ ضعیف، ۳ بی‌اثر و ۰ واژگونی).
+- **RQ2 (X6 & §6.16):** آیا داورهای حذف فیزیکی (remove) و تخلیه کش (evict) همگرا هستند؟ (همبستگی evict↔remove به $\\rho = 0.882$ و در ۲۲ روش به $\\rho = 0.980$ با صفر تغییر علامت رسید).
+- **RQ3 (§6.5):** آیا هیچ‌یک از ۲۵ روش به داور مرجع نزدیک می‌شوند؟ (۰ از ۲۵ روش وارونه؛ StreamingLLM به رتبه ۹ افت کرد و LUKV با میانگین ۰.۲۹۳ صدرنشین شد که همچنان با $\\rho \\ge 0.70$ فاصله دارد).
+- **RQ4 (§7.4–7.6):** آیا تقریب‌گر یادگیرنده سبک از قاعده تازگی بهتر است؟ (نتیجه منفی روی ۵۶ پرسش: تازگی ۰.۹۵۵ > BiGRU ۰.۹۴۶ > MLP ۰.۹۳۴ > GBM ۰.۸۷۲؛ در نتیجه ارزش Future-KL به‌عنوان **داور مرجع و ابزار اندازه‌گیری** تثبیت می‌شود).
 
 ### ۳. مشارکت‌های علمی و پیاده‌سازی مرجع
-1. **ساخت داور مرجع Future-KL (نسخه محافظت‌شده v4.5)** روی بافرهای از پیش تخصیص‌یافته \`cache_k / cache_v\` مطابق الگوی \`rasbt/LLMs-from-scratch\` (\`gpt_with_kv_cache_optimized.py\`).
-2. **شناسایی و اصلاح باگ مرزی \`attention_mask\`** و تثبیت همگرایی داوری بین \`evict\` و \`remove\` ($\rho = 0.882$).
-3. **ارزیابی جامع ۲۵ روش (تگ‌های [A], [B†], [C✱], [◐], [≡])** به‌همراه تحلیل حذف گروهی و Shapley مونت‌کارلو ($\\rho = 0.643$).
+1. **پیاده‌سازی داور مرجع Future-KL (نسخه v4.5)** روی بافرهای از پیش تخصیص‌یافته \`cache_k / cache_v\` مطابق \`rasbt/LLMs-from-scratch\` (\`gpt_with_kv_cache_optimized.py\`).
+2. **شناسایی و رفع باگ مرزی \`attention_mask\`** و همگراسازی \`evict\` و \`remove\` ($\\rho = 0.882$).
+3. **ارزیابی ۳۰ آزمایش و ۲۵ روش** به‌همراه تحلیل حذف گروهی و Shapley مونت‌کارلو ($\\rho = 0.643$).`;
 
-### ۴. متدولوژی تجربی و داده‌ها (۳۰ آزمایش در ۷ گروه F/G/A/B/C/D/E)
-- **پرسش‌های کوتاه (\`test_set_wide.jsonl\`):** ۳۹۶ آیتم (۵ دسته واقعی × ۳۶ = ۱۸۰ + ۲ دسته مصنوعی × ۱۰۸ = ۲۱۶؛ بذرهای ۷، ۴۲، ۱۱).
-- **متون بلند (\`test_set.jsonl\`):** ۹۰ آیتم (۵ دسته واقعی × ۸ = ۴۰ + ۲ دسته مصنوعی × ۲۵ = ۵۰).
-- **مدل‌ها:** خانواده Qwen (Qwen2.5 / Qwen3 / Qwen3.5)، Gemma (Gemma-3 / Gemma-4) و Llama/Hermes (با پشتیبانی از GQA، MLA، SWA، DeltaNet و DSA).
-
----
-*تهیه شده در بستر پژوهشی Future-KL Lab — هم‌راستا با نسخه v4.5 و پیاده‌سازی‌های rasbt/LLMs-from-scratch*`;
-
-  const latexProposal = `% ====================================================================
-% PhD Dissertation Proposal: Future-KL Measurement Instrument (v4.5)
-% Generated by Future-KL Lab Research Studio
-% ====================================================================
-\\documentclass[12pt,a4paper]{article}
+  const latexProposal = `\\documentclass[12pt,a4paper]{article}
 \\usepackage{amsmath,amssymb,amsfonts}
 \\usepackage{booktabs}
 \\usepackage{hyperref}
 
 \\title{\\textbf{${proposedTitles[selectedTitleIndex].titleEn}}}
 \\author{PhD Candidate in Computer Engineering / AI}
-\\date{Academic Year 2026--2027}
+\\date{2026--2027}
 
 \\begin{document}
 \\maketitle
 
 \\begin{abstract}
-Autoregressive Large Language Models (LLMs) require aggressive Key-Value (KV) cache eviction during long-context inference, yet heuristic policies are rarely evaluated against an objective causal reference judge. In this dissertation, we establish \\textbf{Future-KL} as a principled leave-one-out measurement and behavioral characterization instrument built over pre-allocated \\texttt{cache\\_k/cache\\_v} buffers. Crucially, applying an explicit all-ones \\texttt{attention\\_mask} guard in \\texttt{transformers 5.20.2} resolves spurious positional dominance ($R^2_{\\text{pos}}$ drops from $0.891$ to $0.090$ vs.\\ $R^2_{\\text{both}}=0.487$) and aligns \\texttt{remove} and \\texttt{evict} judges ($\\rho = 0.882$; $22$-method cross-judge $\\rho = 0.980$, $0/22$ sign flips). Across $396$ short and $90$ long test prompts spanning $30$ experiments and $25$ KV policies, zero methods invert, \\textbf{LUKV} leads with a $3$-model mean of $\\rho = 0.293$ (still below $0.70$), and learned surrogates do not outperform recency ($0.955$ vs.\\ BiGRU $0.946$), cementing Future-KL as a rigorous diagnostic judge.
+We establish \\textbf{Future-KL} as an artifact-free leave-one-out measurement instrument built directly over pre-allocated \\texttt{cache\\_k/cache\\_v} buffers. Applying an explicit all-ones \\texttt{attention\\_mask} guard resolves positional dominance ($R^2_{\\text{pos}}$ drops from $0.891$ to $0.090$ vs.\\ $R^2_{\\text{both}}=0.487$) and aligns \\texttt{remove} and \\texttt{evict} ($\\rho = 0.882$; $22$-method $\\rho = 0.980$, $0/22$ sign flips). Across $396$ short and $90$ long test prompts spanning $30$ experiments and $25$ KV policies, $0/25$ methods invert and \\textbf{LUKV} leads at $3$-model mean $\\rho = 0.293$.
 \\end{abstract}
-
-\\section{Introduction and Problem Statement}
-During autoregressive generation, memory requirements for the Key-Value cache scale linearly with context length. While 25 heuristic, budget-allocation, quantization-proxy, and low-rank methods compress the KV cache, evaluating whether they preserve causally important tokens requires a clean, artifact-free reference judge.
 
 \\section{Research Questions (Guarded v4.5)}
 \\begin{itemize}
-    \\item \\textbf{RQ1 (X2 \\& F3-v2):} Does Future-KL isolate content-driven causal utility from pure position ($r^2_{\\text{pos}} = 0.090$ vs.\\ $r^2_{\\text{both}} = 0.487$)?
-    \\item \\textbf{RQ2 (X6 \\& \\S6.16):} Do guarded \\texttt{remove} and \\texttt{evict} judges converge ($\\rho = 0.882$, $22$-method $\\rho = 0.980$)?
-    \\item \\textbf{RQ3 (\\S6.5):} How closely do 25 published KV-cache policies approximate Future-KL ($0/25$ inverted; LUKV leads at $0.293$)?
-    \\item \\textbf{RQ4 (\\S7.4):} Can a lightweight online surrogate beat recency ($0.955$ recency vs.\\ $0.946$ BiGRU negative finding)?
+    \\item \\textbf{RQ1 (X2 \\& F3-v2):} Content vs.\\ position disentanglement ($r^2_{\\text{pos}} = 0.090$ vs.\\ $r^2_{\\text{both}} = 0.487$).
+    \\item \\textbf{RQ2 (X6):} Convergence between guarded \\texttt{remove} and \\texttt{evict} ($\\rho = 0.882$).
+    \\item \\textbf{RQ3 (\\S6.5):} Evaluation of 25 published KV-cache policies ($0/25$ inverted; LUKV leads at $0.293$).
+    \\item \\textbf{RQ4 (\\S7.4):} Learned online surrogates vs.\\ recency baseline ($0.955$ recency vs.\\ $0.946$ BiGRU).
 \\end{itemize}
-
-\\section{Methodology}
-For a prompt $P = [t_0, \\dots, t_{N-1}]$ and fixed continuation $Y = [y_0, \\dots, y_{m-1}]$, leave-one-out token divergence is defined over pre-allocated \\texttt{cache\\_k/cache\\_v} buffers as:
-\\begin{equation}
-\\operatorname{imp}(t_i) = \\sum_{k=0}^{m-1} D_{\\mathrm{KL}}\\Big(p_\\theta(\\cdot \\mid P, Y_{<k}) \\;\\|\\; p_\\theta(\\cdot \\mid P^{(-i)}, Y_{<k})\\Big)
-\\end{equation}
-
-\\section{Experimental Framework}
-Evaluated across $30$ experiments (groups F:14, G:3, A:4, B:3, C:2, D:2, E:2) on $396$ short items (\\texttt{test\\_set\\_wide.jsonl}) and $90$ long items (\\texttt{test\\_set.jsonl}) across Gemma, Qwen, and Hermes models against 25 comparative methods.
 
 \\end{document}`;
 
@@ -136,59 +101,45 @@ Evaluated across $30$ experiments (groups F:14, G:3, A:4, B:3, C:2, D:2, E:2) on
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-amber-950/40 to-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <GraduationCap className="w-5 h-5 text-amber-400" />
-              <h2 className="text-base sm:text-lg font-bold text-white">
-                {isFa 
-                  ? 'استودیوی تدوین پروپوزال دکتری (PhD Dissertation Proposal Studio)' 
-                  : 'PhD Proposal Architecture & Defense Studio'}
-              </h2>
-              <span className="text-xs px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">
-                Academic Defense Ready
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-3xl">
-              {isFa
-                ? 'نسخه محافظت‌شده v4.5: تعریف داور مرجع Future-KL به‌عنوان ابزار اندازه‌گیری و توصیف رفتار ۲۵ روش کش KV در ۳۰ آزمایش (۳۹۶ پرسش کوتاه و ۹۰ متن بلند)، با رفع باگ attention_mask و گزارش شفاف یافته‌های مثبت و منفی.'
-                : 'Guarded v4.5 edition: positions Future-KL rigorously as an offline measurement and behavioral characterization instrument across 25 KV policies, 30 experiments, and 396 short + 90 long test items.'}
-            </p>
-          </div>
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-white/[0.08]">
+        <div className="space-y-1">
+          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            {isFa ? 'استودیوی پروپوزال و جمع‌بندی دفاع (نسخه v4.5)' : 'PhD Proposal & Defense Summary Studio'}
+          </h1>
+          <p className="text-xs sm:text-sm text-[#8B949E] max-w-3xl">
+            {isFa
+              ? 'انتخاب عنوان، مرور پرسش‌های پژوهشی (RQ1 تا RQ4)، پاسخ به پرسش‌های داوران و دریافت خروجی Markdown / LaTeX.'
+              : 'Select title framing, inspect RQ1–RQ4 alignment, review committee Q&A, and export Markdown or LaTeX.'}
+          </p>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => copyToClipboard(markdownProposal, 'md')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition"
-            >
-              {copiedType === 'md' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{isFa ? 'کپی Markdown' : 'Copy MD'}</span>
-            </button>
-
-            <button
-              onClick={() => downloadFile(latexProposal, 'phd_proposal_future_kl.tex')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer shadow-md shadow-amber-500/20 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{isFa ? 'دانلود فایل LaTeX (.tex)' : 'Download .tex'}</span>
-            </button>
-          </div>
+        <div className="flex items-center gap-2 shrink-0 text-xs">
+          <button
+            onClick={() => copyToClipboard(markdownProposal, 'md')}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg font-medium bg-[#11161F] hover:bg-[#192231] text-[#E6EDF3] border border-white/[0.09] cursor-pointer transition"
+          >
+            {copiedType === 'md' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{isFa ? 'کپی Markdown' : 'Copy MD'}</span>
+          </button>
+          <button
+            onClick={() => downloadFile(latexProposal, 'phd_proposal_future_kl.tex')}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isFa ? 'دانلود LaTeX (.tex)' : 'Download .tex'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Step 1: Title Selector */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <h3 className="text-xs sm:text-sm font-bold text-slate-200 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>{isFa ? 'انتخاب جهت‌گیری و عنوان پیشنهادی رساله' : 'Select Dissertation Title Strategy'}</span>
-          </h3>
-          <span className="text-[11px] text-slate-400 font-mono">
-            {proposedTitles.length} {isFa ? 'گزینه استاندارد' : 'strategies'}
-          </span>
+      {/* Title Selector */}
+      <div className="console-panel p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
+          <h2 className="text-sm font-semibold text-white">
+            {isFa ? 'انتخاب عنوان پیشنهادی رساله' : 'Dissertation Title Framing'}
+          </h2>
+          <span className="text-xs font-mono text-[#8B949E]">{proposedTitles.length} options</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -196,21 +147,19 @@ Evaluated across $30$ experiments (groups F:14, G:3, A:4, B:3, C:2, D:2, E:2) on
             <button
               key={idx}
               onClick={() => setSelectedTitleIndex(idx)}
-              className={`p-3.5 rounded-xl border text-right transition cursor-pointer flex flex-col justify-between space-y-2 ${
+              className={`console-subpanel p-3.5 text-right rtl:text-right ltr:text-left transition cursor-pointer flex flex-col justify-between space-y-2 border ${
                 selectedTitleIndex === idx
-                  ? 'bg-amber-950/30 border-amber-500/50 text-amber-200 shadow-sm'
-                  : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                  ? 'border-amber-500/70 bg-amber-500/[0.07]'
+                  : 'border-white/[0.07] hover:border-white/[0.18]'
               }`}
             >
               <div className="space-y-1.5">
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-amber-400 inline-block">
-                  {t.focus}
-                </span>
-                <p className="text-xs font-bold leading-relaxed text-slate-100">
+                <span className="text-[10px] font-mono text-amber-300 block">{t.focus}</span>
+                <p className="text-xs font-semibold leading-relaxed text-white">
                   {isFa ? t.titleFa : t.titleEn}
                 </p>
               </div>
-              <p className="text-[10px] text-slate-500 font-mono">
+              <p className="text-[10px] text-[#6E7681] font-mono" dir="ltr">
                 {isFa ? t.titleEn : t.titleFa}
               </p>
             </button>
@@ -218,62 +167,43 @@ Evaluated across $30$ experiments (groups F:14, G:3, A:4, B:3, C:2, D:2, E:2) on
         </div>
       </div>
 
-      {/* Step 2: 4 Research Questions Aligned with Evidence */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <div className="flex items-center gap-2">
+      {/* RQ1 - RQ4 */}
+      <div className="console-panel p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
             <HelpCircle className="w-4 h-4 text-indigo-400" />
-            <h3 className="text-xs sm:text-sm font-bold text-slate-200">
-              {isFa ? 'سؤالات پژوهشی چهارگانه رساله (RQ1 تا RQ4)' : 'Core Research Questions (RQ1 - RQ4)'}
-            </h3>
-          </div>
-          <span className="text-[11px] text-emerald-400 font-mono">
-            هم‌راستا با نسخه v4.5 (X2, X6, F3-v2, §6.5, §7.4)
-          </span>
+            <span>{isFa ? 'سؤالات پژوهشی چهارگانه (RQ1 تا RQ4)' : 'Core Research Questions (RQ1–RQ4)'}</span>
+          </h2>
+          <span className="text-[11px] text-emerald-400 font-mono">Guarded v4.5</span>
         </div>
 
         <div className="space-y-3">
-          {RESEARCH_QUESTIONS.map(rq => (
-            <div 
-              key={rq.id}
-              className="bg-slate-950 border border-slate-800/80 rounded-xl p-4 space-y-2 hover:border-slate-700 transition"
-            >
+          {RESEARCH_QUESTIONS.map((rq) => (
+            <div key={rq.id} className="console-subpanel p-4 space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold font-mono text-xs">
+                  <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold font-mono text-xs">
                     {rq.id}
                   </span>
-                  <span className="text-xs font-bold text-slate-200">
+                  <span className="text-xs font-semibold text-white">
                     {isFa ? rq.questionFa : rq.question}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                    محور {rq.axis}
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 font-semibold">
-                    <CheckCircle2 className="w-3 h-3" /> {rq.status}
-                  </span>
-                </div>
+                <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1 shrink-0">
+                  <CheckCircle2 className="w-3 h-3" /> {rq.status}
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1">
-                <div className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
-                  <span className="text-slate-500 text-[11px] block">{isFa ? 'پاسخ و یافته کلیدی:' : 'Finding Summary:'}</span>
-                  <p className="text-slate-300 text-[11px] mt-0.5 leading-relaxed">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs pt-1">
+                <div className="bg-[#090C10] p-2.5 rounded border border-white/[0.06]">
+                  <span className="text-[#6E7681] text-[10px] block">{isFa ? 'نتیجه کلیدی:' : 'Finding Summary:'}</span>
+                  <p className="text-[#E6EDF3] text-[11px] mt-0.5 leading-relaxed">
                     {isFa ? rq.findingSummaryFa : rq.findingSummary}
                   </p>
                 </div>
-
-                <div className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800 font-mono text-[11px] space-y-1">
-                  <div>
-                    <span className="text-slate-500">مسیر آرتیفکت تجربی: </span>
-                    <span className="text-indigo-300">{rq.evidenceArtifact}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">سنجش مقداری: </span>
-                    <span className="text-emerald-400">{rq.metricComparison}</span>
-                  </div>
+                <div className="bg-[#090C10] p-2.5 rounded border border-white/[0.06] font-mono text-[11px] space-y-1 tabular-nums">
+                  <div className="text-indigo-300 truncate">{rq.evidenceArtifact}</div>
+                  <div className="text-emerald-400">{rq.metricComparison}</div>
                 </div>
               </div>
             </div>
@@ -281,70 +211,75 @@ Evaluated across $30$ experiments (groups F:14, G:3, A:4, B:3, C:2, D:2, E:2) on
         </div>
       </div>
 
-      {/* Step 3: Committee Defense Armor (سپر دفاعی در برابر پرسش‌های احتمالی داوران) */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4">
-        <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
-          <ShieldAlert className="w-4 h-4 text-amber-400" />
-          <div>
-            <h3 className="text-xs sm:text-sm font-bold text-slate-200">
-              {isFa ? 'سپر دفاعی در جلسه پروپوزال: پاسخ قاطع به اشکالات احتمالی داوران' : 'Dissertation Committee Defense Armor'}
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {isFa ? 'داوران چه ایراداتی ممکن است بگیرند و پاسخ مستدل شما چیست؟' : 'Proactive rebuttal to potential committee critiques'}
-            </p>
-          </div>
+      {/* Committee Q&A */}
+      <div className="console-panel p-4 sm:p-5 space-y-3.5">
+        <div className="pb-2.5 border-b border-white/[0.08]">
+          <h2 className="text-sm font-semibold text-white">
+            {isFa ? 'پرسش‌های متداول داوران و پاسخ‌های مستند' : 'Committee Q&A & Documented Rebuttals'}
+          </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-            <span className="font-bold text-rose-400 block">
-              ❓ اشکال ۱: «اوراکل شما آفلاین است و به ادامه Y نیاز دارد؛ پس در تولید واقعی کاربردی ندارد!»
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
+          <div className="console-subpanel p-3.5 space-y-2">
+            <span className="font-semibold text-rose-300 block">
+              {isFa
+                ? 'سؤال ۱: «اوراکل آفلاین است و در تولید بلادرنگ اجرا نمی‌شود.»'
+                : 'Q1: "Offline reference judge is too slow for serving."'}
             </span>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              <strong>🛡️ پاسخ مستند (v4.5):</strong> هدف ما ساخت یک روش جایگزین برخط نیست، بلکه ساخت <strong>داور مرجع و ابزار اندازه‌گیری</strong> است. همان‌طور که در §۷.۴–۷.۶ صادقانه گزارش کردیم، تقریب‌گرهای یادگیرنده برخط از قاعده تازگی (۰.۹۵۵) جلو نزدند؛ پس ارزش رساله در سنجه مرجع بدون خطای مرزی و ارزیابی دقیق ۲۵ روش موجود است.
+            <p className="text-[#8B949E] text-[11px] leading-relaxed">
+              <strong className="text-[#E6EDF3]">{isFa ? 'پاسخ (v4.5): ' : 'Answer: '}</strong>
+              {isFa
+                ? 'هدف ما جایگزینی موتور تولید نیست، بلکه ساخت داور مرجع برای سنجش ۲۵ روش است. نتیجه منفی تقریب‌گر یادگیرنده روی ۵۶ پرسش (تازگی ۰.۹۵۵ در برابر BiGRU ۰.۹۴۶) هم شفاف گزارش شده است.'
+                : 'Future-KL is positioned as an offline measurement instrument across 25 methods, paired with transparent reporting of the surrogate negative result (0.955 recency > 0.946 BiGRU).'}
             </p>
           </div>
 
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-            <span className="font-bold text-rose-400 block">
-              ❓ اشکال ۲: «آیا حذف تک‌توکن تعاملات گروهی و تکرارها (مانند سوزن تکراری) را نادیده نمی‌گیرد؟»
+          <div className="console-subpanel p-3.5 space-y-2">
+            <span className="font-semibold text-rose-300 block">
+              {isFa
+                ? 'سؤال ۲: «حذف تک‌توکن تعاملات گروهی را نادیده نمی‌گیرد؟»'
+                : 'Q2: "Does single-token LOO miss group interactions?"'}
             </span>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              <strong>🛡️ پاسخ مستند (§6.12):</strong> بله؛ ما این محدودیت را به‌دقت کمی‌سازی کرده‌ایم. حذف تک‌توکنی اثر حذف گروهی را حدود ۱۰ برابر بزرگ‌نمایی می‌کند (نسبت 0.098). به همین دلیل حذف زیرمجموعه‌ای و <strong>Shapley مونت‌کارلو</strong> (ρ = 0.643) را افزوده‌ایم.
+            <p className="text-[#8B949E] text-[11px] leading-relaxed">
+              <strong className="text-[#E6EDF3]">{isFa ? 'پاسخ (§6.12): ' : 'Answer: '}</strong>
+              {isFa
+                ? 'اثر بزرگ‌نمایی ~۱۰ برابری تکرارها (نسبت ۰.۰۹۸) را با آزمون سوزن تکراری اندازه‌گیری کردیم و Shapley مونت‌کارلو (ρ = ۰.۶۴۳) را برای برآورد گروهی افزودیم.'
+                : 'We quantified the ~10x repetition inflation (0.098) and added Monte Carlo group Shapley attribution (ρ = 0.643).'}
             </p>
           </div>
 
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-            <span className="font-bold text-rose-400 block">
-              ❓ اشکال ۳: «چرا نتایج اولیه با نتایج جدید متفاوت بود و آیا ΔNLL معیار نهایی است؟»
+          <div className="console-subpanel p-3.5 space-y-2">
+            <span className="font-semibold text-rose-300 block">
+              {isFa
+                ? 'سؤال ۳: «چرا ΔNLL معیار نهایی دقت وظیفه نیست؟»'
+                : 'Q3: "Can ΔNLL replace downstream task accuracy?"'}
             </span>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              <strong>🛡️ پاسخ مستند (گام ۱۱ و X8):</strong> گسست اولیه ناشی از نبود attention_mask تمام‌یک در position_ids پرشی در transformers 5.20.2 بود که پس از گارد، همبستگی evict↔remove به ۰.۸۸۲ رسید. همچنین در X8 نشان دادیم ΔNLL به تنهایی جایگزین دقت وظیفه نهایی (τ = 0.025–0.215) نمی‌شود.
+            <p className="text-[#8B949E] text-[11px] leading-relaxed">
+              <strong className="text-[#E6EDF3]">{isFa ? 'پاسخ (X8 و گام ۱۱): ' : 'Answer: '}</strong>
+              {isFa
+                ? 'باگ اولیه ناشی از نبود attention_mask در transformers 5.20.2 رفع شد (evict↔remove ρ=0.882). طبق X8، همبستگی ΔNLL با دقت نهایی (τ=0.025–0.215) هنوز نیازمند آزمون پایان-به-پایان است.'
+                : 'Guarded masking lifted evict↔remove to ρ=0.882, while X8 confirms ΔNLL must complement rather than replace end-task accuracy.'}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Step 4: Full Proposal Preview Tabs */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-          <div className="flex items-center gap-2">
+      {/* Preview */}
+      <div className="console-panel p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
             <FileCode2 className="w-4 h-4 text-indigo-400" />
-            <h3 className="text-xs sm:text-sm font-bold text-slate-200">
-              {isFa ? 'پیش‌نمایش متن پروپوزال دانشگاهی (آماده کپی و ثبت)' : 'Full Proposal Text Preview'}
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => copyToClipboard(markdownProposal, 'md')}
-              className="text-xs text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
-            >
-              {isFa ? 'کپی کل متن Markdown' : 'Copy All MD'}
-            </button>
-          </div>
+            <span>{isFa ? 'پیش‌نمایش متن Markdown' : 'Markdown Preview'}</span>
+          </h2>
+          <button
+            onClick={() => copyToClipboard(markdownProposal, 'md')}
+            className="text-xs text-cyan-400 hover:underline cursor-pointer"
+          >
+            {copiedType === 'md' ? (isFa ? 'کپی شد' : 'Copied') : isFa ? 'کپی کامل' : 'Copy All'}
+          </button>
         </div>
 
-        <pre className="bg-slate-950 p-4 rounded-xl border border-slate-800 font-mono text-xs text-slate-300 overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed select-all">
+        <pre className="bg-[#090C10] p-4 rounded-lg border border-white/[0.07] font-mono text-xs text-[#E6EDF3] overflow-x-auto max-h-80 whitespace-pre-wrap leading-relaxed select-all">
           {markdownProposal}
         </pre>
       </div>

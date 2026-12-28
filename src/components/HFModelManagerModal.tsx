@@ -1,22 +1,15 @@
 import React, { useState } from 'react';
-import { 
-  Bot, 
-  ExternalLink, 
-  Search, 
-  Plus, 
-  Check, 
-  Sparkles, 
-  Cpu, 
-  Layers, 
-  ArrowRightLeft,
+import {
+  Bot,
+  ExternalLink,
+  Search,
+  Plus,
+  Check,
   AlertCircle,
-  HelpCircle,
-  Globe,
   Loader2,
-  Trash2
+  X
 } from 'lucide-react';
 import { HFModelConfig } from '../types';
-import { DEFAULT_HF_MODELS } from '../data/hfModels';
 import { fetchHFModelMetadata } from '../utils/hfHubApi';
 
 interface HFModelManagerModalProps {
@@ -39,11 +32,10 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
   lang
 }) => {
   const isFa = lang === 'fa';
-  
+
   const [searchFilter, setSearchFilter] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'light' | 'multilingual' | 'gqa'>('all');
-  
-  // Custom model input state
+
   const [customRepoId, setCustomRepoId] = useState<string>('');
   const [isLoadingCustom, setIsLoadingCustom] = useState<boolean>(false);
   const [customError, setCustomError] = useState<string | null>(null);
@@ -53,9 +45,8 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
   const handleAddCustomModel = async () => {
     const trimmed = customRepoId.trim();
     if (!trimmed) return;
-    
-    // Check if already in list
-    const existing = modelsList.find(m => m.id.toLowerCase() === trimmed.toLowerCase());
+
+    const existing = modelsList.find((m) => m.id.toLowerCase() === trimmed.toLowerCase());
     if (existing) {
       onSelectModel(existing);
       onClose();
@@ -67,17 +58,19 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
 
     try {
       const newModel = await fetchHFModelMetadata(trimmed);
-      setModelsList(prev => [newModel, ...prev]);
+      setModelsList((prev) => [newModel, ...prev]);
       onSelectModel(newModel);
       setCustomRepoId('');
       setIsLoadingCustom(false);
-    } catch (err: any) {
-      setCustomError(isFa ? 'خطا در بارگذاری یا شناسایی مخزن هاگینگ‌فیس' : 'Failed to profile model from Hugging Face');
+    } catch {
+      setCustomError(
+        isFa ? 'خطا در دریافت اطلاعات مخزن از Hugging Face' : 'Failed to profile model from Hugging Face'
+      );
       setIsLoadingCustom(false);
     }
   };
 
-  const filteredModels = modelsList.filter(m => {
+  const filteredModels = modelsList.filter((m) => {
     if (categoryFilter === 'light' && !m.isLightweight) return false;
     if (categoryFilter === 'multilingual' && m.persianFertility > 2.5) return false;
     if (categoryFilter === 'gqa' && m.attentionType !== 'GQA') return false;
@@ -94,71 +87,65 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div 
-        className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div
+        className="bg-[#11161F] border border-white/[0.12] rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
         dir={isFa ? 'rtl' : 'ltr'}
       >
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20 text-slate-950 font-bold">
-              <Bot className="w-5 h-5 text-slate-950" />
-            </div>
+        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#0B0F15]">
+          <div className="flex items-center gap-3">
+            <Bot className="w-5 h-5 text-amber-400" />
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-bold text-white">
-                  {isFa ? 'مدیریت و بارگذاری مدل‌ها از Hugging Face' : 'Hugging Face Model Hub & Architecture Manager'}
-                </h3>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono">
-                  Multi-Architecture
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                {isFa 
-                  ? 'انتخاب مدل‌های سبک پیش‌فرض یا بارگذاری هر مدل دلخواه از مخزن عمومی Hugging Face' 
-                  : 'Load default lightweight models or input any custom repo ID from Hugging Face Hub.'}
+              <h3 className="text-base font-bold text-white">
+                {isFa ? 'مدیریت مدل‌های Hugging Face' : 'Hugging Face Model Manager'}
+              </h3>
+              <p className="text-xs text-[#8B949E]">
+                {isFa
+                  ? 'انتخاب مدل فعال یا افزودن مخزن جدید از Hugging Face Hub'
+                  : 'Select active model or profile a custom repo ID from Hugging Face Hub.'}
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+            className="p-1.5 rounded-lg text-[#8B949E] hover:text-white hover:bg-white/[0.05] cursor-pointer transition"
           >
-            ✕
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Custom Model Input Bar */}
-        <div className="p-4 bg-slate-950/40 border-b border-slate-800 space-y-2">
-          <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+        {/* Custom Model Input */}
+        <div className="p-4 bg-[#0B0F15] border-b border-white/[0.08] space-y-2">
+          <label className="text-xs font-medium text-[#E6EDF3] flex items-center gap-1.5">
             <Plus className="w-3.5 h-3.5 text-amber-400" />
-            <span>{isFa ? 'افزودن مدل جدید با شناسه مخزن Hugging Face:' : 'Add Any Custom Model by Hugging Face Repo ID:'}</span>
+            <span>{isFa ? 'افزودن مدل با شناسه Hugging Face:' : 'Add Custom Model Repo ID:'}</span>
           </label>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
-              placeholder="e.g. Qwen/Qwen2.5-Coder-1.5B, mistralai/Mistral-7B-Instruct-v0.3, facebook/opt-350m"
+              placeholder="e.g. Qwen/Qwen3-0.6B, google/gemma-3-4b-it, allenai/Olmo-3-7B-Instruct"
               value={customRepoId}
-              onChange={e => setCustomRepoId(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleAddCustomModel()}
-              className="flex-1 text-xs px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-amber-500 font-mono"
+              onChange={(e) => setCustomRepoId(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAddCustomModel()}
+              className="flex-1 text-xs px-3 py-2 rounded-lg bg-[#11161F] border border-white/[0.08] text-white focus:outline-none focus:border-amber-500 font-mono"
+              dir="ltr"
             />
             <button
               onClick={handleAddCustomModel}
               disabled={isLoadingCustom || !customRepoId.trim()}
-              className="px-4 py-2 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 cursor-pointer"
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
               {isLoadingCustom ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{isFa ? 'در حال واکشی...' : 'Profiling...'}</span>
+                  <span>{isFa ? 'در حال دریافت...' : 'Loading...'}</span>
                 </>
               ) : (
                 <>
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{isFa ? 'واکشی و بارگذاری' : 'Load from Hub'}</span>
+                  <span>{isFa ? 'افزودن مدل' : 'Load Model'}</span>
                 </>
               )}
             </button>
@@ -171,22 +158,22 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
           )}
         </div>
 
-        {/* Filter & Search Bar */}
-        <div className="p-3 bg-slate-900/90 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        {/* Filter & Search */}
+        <div className="p-3 bg-[#11161F] border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="flex flex-wrap gap-1.5">
             {[
-              { id: 'all', label: isFa ? 'همه مدل‌ها' : 'All Models' },
-              { id: 'light', label: isFa ? 'فوق سبک (≤ 1.5B)' : 'Lightweight (≤ 1.5B)' },
-              { id: 'multilingual', label: isFa ? 'بهینه فارسی/چندزبانه' : 'Persian / Multilingual' },
-              { id: 'gqa', label: 'Grouped-Query (GQA)' },
-            ].map(cat => (
+              { id: 'all', label: isFa ? 'همه مدل‌ها' : 'All' },
+              { id: 'light', label: isFa ? 'سبک (≤ 1.5B)' : 'Lightweight' },
+              { id: 'multilingual', label: isFa ? 'بهینه فارسی' : 'Persian Optimized' },
+              { id: 'gqa', label: 'GQA' }
+            ].map((cat) => (
               <button
                 key={cat.id}
                 onClick={() => setCategoryFilter(cat.id as any)}
-                className={`px-2.5 py-1 rounded-lg transition cursor-pointer font-medium ${
+                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
                   categoryFilter === cat.id
-                    ? 'bg-indigo-600 text-white font-bold'
-                    : 'bg-slate-950 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-indigo-600 text-white font-semibold'
+                    : 'bg-[#0B0F15] text-[#8B949E] hover:text-white border border-white/[0.06]'
                 }`}
               >
                 {cat.label}
@@ -195,56 +182,43 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
           </div>
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute right-2.5 top-2.5 text-slate-500" />
+            <Search className="w-3.5 h-3.5 absolute right-2.5 top-2.5 text-[#6E7681]" />
             <input
               type="text"
-              placeholder={isFa ? 'جستجوی نام یا خانواده...' : 'Search model...'}
+              placeholder={isFa ? 'جستجوی مدل...' : 'Search...'}
               value={searchFilter}
-              onChange={e => setSearchFilter(e.target.value)}
-              className="text-xs pr-8 pl-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-indigo-500 w-52"
+              onChange={(e) => setSearchFilter(e.target.value)}
+              className="text-xs pr-8 pl-3 py-1.5 rounded-lg bg-[#0B0F15] border border-white/[0.08] text-white focus:outline-none focus:border-indigo-500 w-52"
             />
           </div>
         </div>
 
         {/* Models Grid */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="flex-1 overflow-y-auto p-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredModels.map(model => {
+            {filteredModels.map((model) => {
               const isActive = activeModel.id === model.id;
               return (
                 <div
                   key={model.id}
                   onClick={() => onSelectModel(model)}
-                  className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between space-y-3 ${
+                  className={`console-subpanel p-4 transition cursor-pointer flex flex-col justify-between space-y-3 border ${
                     isActive
-                      ? 'bg-amber-950/30 border-amber-500/70 shadow-lg shadow-amber-500/10 ring-1 ring-amber-500'
-                      : 'bg-slate-950/70 border-slate-800 hover:border-slate-700 hover:bg-slate-800/40'
+                      ? 'border-amber-500/70 bg-amber-500/[0.07]'
+                      : 'border-white/[0.07] hover:border-white/[0.18]'
                   }`}
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-100 text-xs sm:text-sm">
-                            {model.name}
-                          </span>
-                          {model.isLightweight && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-mono">
-                              سبک
-                            </span>
-                          )}
-                          {model.customAdded && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-mono">
-                              سفارشی
-                            </span>
-                          )}
-                        </div>
+                        <div className="font-semibold text-white text-xs sm:text-sm">{model.name}</div>
                         <a
                           href={model.hfUrl}
                           target="_blank"
                           rel="noreferrer"
-                          onClick={e => e.stopPropagation()}
-                          className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 flex items-center gap-1 mt-0.5"
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-[11px] font-mono text-cyan-400 hover:underline flex items-center gap-1 mt-0.5"
+                          dir="ltr"
                         >
                           <span>{model.id}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -252,41 +226,42 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
                       </div>
 
                       {isActive ? (
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-bold text-[11px] flex items-center gap-1 shrink-0">
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold text-[11px] flex items-center gap-1 shrink-0">
                           <Check className="w-3 h-3" />
-                          {isFa ? 'مدل فعال' : 'Active'}
+                          {isFa ? 'فعال' : 'Active'}
                         </span>
                       ) : (
                         <button
-                          onClick={e => {
+                          onClick={(e) => {
                             e.stopPropagation();
                             onSelectModel(model);
                           }}
-                          className="px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition cursor-pointer shrink-0"
+                          className="px-2.5 py-1 rounded text-[11px] bg-[#192231] hover:bg-[#243146] text-white transition cursor-pointer shrink-0"
                         >
                           {isFa ? 'انتخاب' : 'Select'}
                         </button>
                       )}
                     </div>
 
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                    <p className="text-[11px] text-[#8B949E] leading-relaxed">
                       {isFa ? model.descriptionFa : model.descriptionEn}
                     </p>
                   </div>
 
-                  {/* Architectural Badges */}
-                  <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-800/80 text-[10px] font-mono text-slate-400">
-                    <div className="bg-slate-900 p-1.5 rounded text-center">
-                      <span className="text-slate-500 block">پارامتر:</span>
-                      <span className="font-bold text-amber-400">{model.paramSize}</span>
+                  <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/[0.06] text-[10px] font-mono text-[#8B949E] tabular-nums">
+                    <div className="bg-[#090C10] p-1.5 rounded text-center">
+                      <span className="text-[#6E7681] block">Params</span>
+                      <span className="font-semibold text-amber-300">{model.paramSize}</span>
                     </div>
-                    <div className="bg-slate-900 p-1.5 rounded text-center">
-                      <span className="text-slate-500 block">توجه / KV:</span>
-                      <span className="font-bold text-indigo-300">{model.attentionType} ({model.numKvHeads}H)</span>
+                    <div className="bg-[#090C10] p-1.5 rounded text-center">
+                      <span className="text-[#6E7681] block">Kernel</span>
+                      <span className="font-semibold text-indigo-300">
+                        {model.attentionType} ({model.numKvHeads}H)
+                      </span>
                     </div>
-                    <div className="bg-slate-900 p-1.5 rounded text-center">
-                      <span className="text-slate-500 block">خردشدگی فارسی:</span>
-                      <span className={`font-bold ${model.persianFertility <= 2 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <div className="bg-[#090C10] p-1.5 rounded text-center">
+                      <span className="text-[#6E7681] block">FA Fertility</span>
+                      <span className={`font-semibold ${model.persianFertility <= 2 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {model.persianFertility}x
                       </span>
                     </div>
@@ -297,18 +272,19 @@ export const HFModelManagerModal: React.FC<HFModelManagerModalProps> = ({
           </div>
         </div>
 
-        {/* Footer info & active model summary */}
-        <div className="p-3.5 bg-slate-950 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-300">
-            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-            <span>{isFa ? 'مدل فعال کنونی:' : 'Currently Active Model:'}</span>
-            <strong className="text-amber-400 font-mono">{activeModel.name} ({activeModel.paramSize})</strong>
+        {/* Footer */}
+        <div className="px-5 py-3.5 bg-[#0B0F15] border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[#8B949E]">
+            <span>{isFa ? 'مدل فعال:' : 'Active Model:'}</span>
+            <strong className="text-amber-300 font-mono">
+              {activeModel.name} ({activeModel.paramSize})
+            </strong>
           </div>
           <button
             onClick={onClose}
-            className="w-full sm:w-auto px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold transition cursor-pointer"
+            className="w-full sm:w-auto px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition cursor-pointer"
           >
-            {isFa ? 'تأیید و بازگشت به آزمایشگاه' : 'Confirm & Return'}
+            {isFa ? 'تأیید و بستن' : 'Confirm'}
           </button>
         </div>
       </div>

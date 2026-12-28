@@ -17,12 +17,12 @@ export interface HFModelConfig {
   family: 'qwen' | 'llama' | 'gemma' | 'gpt2' | 'phi' | 'mistral' | 'olmo' | 'cohere' | 'deepseek' | 'custom';
   paramSize: string; // e.g. "0.49B", "1.5B", "124M"
   contextLength: number;
-  attentionType: 'MHA' | 'GQA' | 'Hybrid_Sliding' | 'MLA' | 'Hybrid_DeltaNet' | 'DSA' | 'KV_Sharing';
+  attentionType: 'MHA' | 'GQA' | 'Hybrid_Sliding' | 'MLA' | 'Hybrid_DeltaNet' | 'DSA' | 'KV_Sharing' | 'MoE';
   numLayers: number;
   numAttentionHeads: number;
   numKvHeads: number;
   vocabSize: number;
-  persianFertility: number; // Avg tokens per Persian word (lower = better, e.g. 1.8 for Qwen vs 5.2 for GPT-2)
+  persianFertility: number; // Avg tokens per Persian word (lower = better)
   englishFertility: number; // Avg tokens per English word (~1.2)
   positionalEncoding: 'RoPE' | 'Absolute_Learned' | 'ALiBi';
   isLightweight: boolean;
@@ -32,6 +32,9 @@ export interface HFModelConfig {
   descriptionEn: string;
   rasbtRef?: string; // e.g. "ch05/11_qwen3" or "reasoning-from-scratch/chC"
   kvCompressionRatio?: number; // e.g. 0.12 for MLA, 0.5 for KV-sharing, 1.0 for standard
+  useQkNorm?: boolean; // Qwen3, OLMo3, Gemma3 apply RMSNorm to Q/K before RoPE
+  usePostNorm?: boolean; // OLMo3 applies RMSNorm after Attn/MLP before residual add
+  swaRatio?: number; // e.g. 5 for Gemma3 (5:1 local:global), 3 for OLMo3/TinyAya/Qwen3.5
   customAdded?: boolean;
 }
 

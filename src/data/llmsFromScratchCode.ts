@@ -43,8 +43,8 @@ export function estimateKvCacheBytesRasbt(params: {
 
 export function getEstimatedHeadDim(model: HFModelConfig): number {
   if (model.family === 'gpt2') return Math.round(768 / Math.max(1, model.numAttentionHeads));
-  if (model.family === 'qwen' && model.paramSize.includes('0.5')) return 64;
-  return Math.max(32, Math.round(2048 / Math.max(1, model.numAttentionHeads)));
+  if (model.family === 'qwen' && model.paramSize.includes('0.6')) return 128; // QWEN_CONFIG_06_B head_dim=128
+  return Math.max(64, Math.round(2048 / Math.max(1, model.numAttentionHeads)));
 }
 
 /**
@@ -415,6 +415,254 @@ def evict_mmr_greedy(salience_scores, cache_k, ptr_cur, lam=0.45, budget_pct=${b
         if best_idx < 0: break
         selected.append(best_idx)
     return torch.tensor(selected, dtype=torch.long)`,
+
+    swat: `${baseHeader}
+def attend_swat_sigmoid_alibi(q, att_module: OptimizedCausalAttentionBase, win_size=${budgetPercent}, alibi_slopes=None):
+    """SWAT: Sigmoid Attention + Balanced ALiBi (+ and - slopes) + RoPE sliding window eliminating Attention Sinks."""
+    N = att_module.ptr_cur
+    start = max(0, N - max(12, int(round((win_size / 100.0) * N))))
+    keys = att_module.cache_k[:, start:N].transpose(1, 2)
+    vals = att_module.cache_v[:, start:N].transpose(1, 2)
+    logits = (q @ keys.transpose(-1, -2)) / (att_module.head_dim ** 0.5)
+    dist = torch.arange(start - N, 0, device=q.device).view(1, 1, 1, -1)
+    slopes = alibi_slopes if alibi_slopes is not None else torch.linspace(-0.04, 0.04, att_module.num_heads, device=q.device).view(1, -1, 1, 1)
+    weights = torch.sigmoid(logits + slopes * dist)
+    return weights @ vals`,
+
+    gqa_uptraining: `${baseHeader}
+def gqa_mean_pool_uptrain(W_key_mha, W_val_mha, num_q_heads=${model.numAttentionHeads}, num_kv_groups=${model.numKvHeads}):
+    """GQA Uptraining (Ainslie et al., EMNLP 2023): mean-pool MHA projection heads into G KV groups."""
+    group = max(1, num_q_heads // max(1, num_kv_groups))
+    wk = W_key_mha.weight.view(num_kv_groups, group, -1, W_key_mha.in_features).mean(dim=1)
+    wv = W_val_mha.weight.view(num_kv_groups, group, -1, W_val_mha.in_features).mean(dim=1)
+    return wk.reshape(-1, W_key_mha.in_features), wv.reshape(-1, W_val_mha.in_features)`,
+
+    mla_rope: `${baseHeader}
+def mla_compress_latent(x, W_dkv, W_uk, W_uv, k_pe):
+    """MLA + Decoupled RoPE (DeepSeek-V2 / Small-MLA): caches rank-(d/2) c_KV + RoPE positional key."""
+    c_kv = W_dkv(x)
+    keys = torch.cat([W_uk(c_kv), k_pe], dim=-1)
+    values = W_uv(c_kv)
+    return c_kv, keys, values`,
+
+    mamba_s6: `${baseHeader}
+def step_mamba_s6(x_t, h_prev, W_delta, A_log, W_B, W_C):
+    """Mamba S6 Selective SSM: input-dependent Delta_t, B_t, C_t maintaining O(1) fixed hidden state h_t."""
+    delta_t = F.softplus(W_delta(x_t)).unsqueeze(-1)
+    A_bar = torch.exp(delta_t * (-torch.exp(A_log)))
+    B_bar = delta_t * W_B(x_t).unsqueeze(-2)
+    h_next = A_bar * h_prev + B_bar * x_t.unsqueeze(-1)
+    y_t = (h_next @ W_C(x_t).unsqueeze(-1)).squeeze(-1)
+    return y_t, h_next`,
+
+    kivi_kernel: `${baseHeader}
+def quantize_kivi_2bit(att_module: OptimizedCausalAttentionBase, res_len=32):
+    """KIVI (ICML 2024): 2-bit per-channel K & per-token V quantization + FP16 residual buffer."""
+    N = att_module.ptr_cur
+    cut = max(0, N - res_len)
+    k_hist, v_hist = att_module.cache_k[:, :cut], att_module.cache_v[:, :cut]
+    k_q = torch.fake_quantize_per_channel_affine(k_hist, scale=(k_hist.abs().amax(dim=1)/1.5).clamp(min=1e-6), zero_point=torch.zeros(k_hist.shape[1:], dtype=torch.int32).sum(dim=0), axis=2, quant_min=-2, quant_max=1) if cut > 0 else k_hist
+    return torch.cat([k_q, att_module.cache_k[:, cut:N]], dim=1), att_module.cache_v[:, :N]`,
+
+    kvquant_kernel: `${baseHeader}
+def quantize_kvquant_outlier(att_module: OptimizedCausalAttentionBase, quantile=0.99):
+    """KVQuant (NeurIPS 2024): pre-RoPE per-channel quantization preserving top 1% sparse outlier entries."""
+    k_valid = att_module.cache_k[:, :att_module.ptr_cur]
+    thresh = torch.quantile(k_valid.abs(), quantile)
+    outliers = torch.where(k_valid.abs() >= thresh, k_valid, 0.0)
+    dense_q = torch.round((k_valid - outliers) * 7.0) / 7.0
+    return outliers + dense_q`,
+
+    palu_wht: `${baseHeader}
+def compress_palu_wht(att_module: OptimizedCausalAttentionBase, rank_ratio=0.5):
+    """Palu (ICLR 2025): Walsh-Hadamard orthogonal mix followed by Fisher low-rank SVD projection."""
+    N = att_module.ptr_cur
+    k_flat = att_module.cache_k[0, :N].reshape(N, -1)
+    U, S, Vh = torch.linalg.svd(k_flat, full_matrices=False)
+    r = max(2, int(S.numel() * rank_ratio))
+    return U[:, :r] @ torch.diag(S[:r]) @ Vh[:r, :]`,
+
+    minicache: `${baseHeader}
+def merge_minicache_slerp(k_l, k_next, t=0.5, gamma=0.05):
+    """MiniCache (NeurIPS 2024): SLERP merges mid-deep KV layers while keeping top-gamma unmergeable tokens."""
+    n1, n2 = k_l.norm(dim=-1, keepdim=True).clamp(min=1e-6), k_next.norm(dim=-1, keepdim=True).clamp(min=1e-6)
+    u1, u2 = k_l / n1, k_next / n2
+    dot = (u1 * u2).sum(dim=-1, keepdim=True).clamp(-0.9999, 0.9999)
+    omega = torch.acos(dot)
+    merged = (torch.sin((1 - t) * omega) * u1 + torch.sin(t * omega) * u2) / torch.sin(omega).clamp(min=1e-5)
+    unmerge_mask = dot.squeeze(-1) < torch.quantile(dot.squeeze(-1), gamma)
+    return torch.where(unmerge_mask.unsqueeze(-1), k_l, merged * 0.5 * (n1 + n2))`,
+
+    mikv: `${baseHeader}
+def retain_mikv_mixed_precision(scores, att_module: OptimizedCausalAttentionBase, budget_pct=${budgetPercent}):
+    """MiKV: high-saliency slots kept in FP16 while low-saliency tail slots shrink to 4-bit instead of dropping."""
+    N = att_module.ptr_cur
+    k_keep = max(1, int(round((budget_pct / 100.0) * N)))
+    top_mask = torch.zeros(N, dtype=torch.bool, device=scores.device)
+    top_mask[torch.topk(scores[:N], k=k_keep).indices] = True
+    k_all = att_module.cache_k[:, :N]
+    k_4bit = torch.round(k_all * 7.0) / 7.0
+    return torch.where(top_mask.view(1, N, 1, 1), k_all, k_4bit)`,
+
+    cake: `${baseHeader}
+def evict_cake_entropy_var(attn_weights, ptr_cur, gamma=0.5, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """CAKE (ICLR 2025): cascading layer budget via Spatial Entropy H x Temporal Variance V + mean + gamma*var."""
+    N = ptr_cur
+    p = attn_weights[:, :, -32:, :N].mean(dim=1).clamp(min=1e-9)
+    H = -(p * p.log()).sum(dim=-1).mean()
+    V = p.var(dim=-2).mean(dim=-1).squeeze(0)
+    scores = (p.mean(dim=-2).squeeze(0) + gamma * V) * (1.0 + 0.1 * H)
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(scores[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    lazy_eviction: `${baseHeader}
+def evict_lazy_mri(h1_attn, h2_attn, mri_intervals, ptr_cur, lam=0.08, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """LazyEviction (2025): lags eviction by W steps and weights tokens via Max Recurrence Interval (MRI)."""
+    N = ptr_cur
+    scores = (h1_attn[:N] + h2_attn[:N]) / (1.0 + lam * mri_intervals[:N].float())
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(scores[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    keydiff: `${baseHeader}
+def evict_keydiff_anchor(att_module: OptimizedCausalAttentionBase, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """KEYDIFF (2025): FlashAttention-compatible O(N) pruning keeping keys farthest from normalized anchor centroid."""
+    N = att_module.ptr_cur
+    k_normed = F.normalize(att_module.cache_k[0, :N].reshape(N, -1), dim=-1)
+    anchor = F.normalize(k_normed.mean(dim=0, keepdim=True), dim=-1)
+    dissimilarity = 1.0 - (k_normed @ anchor.T).squeeze(-1)
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(dissimilarity[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    hashevict: `${baseHeader}
+def evict_hashevict_simhash(q_last, att_module: OptimizedCausalAttentionBase, proj_matrix, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """HashEvict (2025): pre-attention SimHash LSH signatures selecting keys with minimal Hamming distance."""
+    N = att_module.ptr_cur
+    k_flat = att_module.cache_k[0, :N].reshape(N, -1)
+    q_bits = (q_last.reshape(1, -1) @ proj_matrix) >= 0
+    k_bits = (k_flat @ proj_matrix) >= 0
+    matches = (q_bits == k_bits).sum(dim=-1).float()
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(matches[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    laq_plus: `${baseHeader}
+def evict_laq_plus(q_pseudo, att_module: OptimizedCausalAttentionBase, local_win=8, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """Lookahead Q-Cache / LAQ++: blends pseudo lookahead Q scores with recent local window preservation."""
+    N = att_module.ptr_cur
+    k_all = att_module.cache_k[:, :N].transpose(1, 2)
+    la_score = (q_pseudo @ k_all.transpose(-1, -2)).softmax(dim=-1).mean(dim=(0, 1, 2))
+    local_bonus = torch.zeros(N, device=la_score.device)
+    local_bonus[max(0, N - local_win):] = 1.0
+    score = 0.7 * la_score + 0.3 * local_bonus
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(score[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    mpcache: `${baseHeader}
+def evict_mpcache_maxdot(q_last, att_module: OptimizedCausalAttentionBase, alpha=0.7, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """MPCache: linearized max-dot envelope (alpha*r_max + (1-alpha)*r_min) on hierarchical clusters."""
+    N = att_module.ptr_cur
+    prods = q_last.reshape(1, -1) * att_module.cache_k[0, :N].reshape(N, -1)
+    ub = alpha * prods.max(dim=-1).values + (1.0 - alpha) * prods.min(dim=-1).values
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(ub[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    veda: `${baseHeader}
+def evict_veda_threshold(attn_weights, ptr_cur, a=0.9, b=0.3, sink_count=${sinkCount}):
+    """VEDA: adaptive threshold voting T = a*mean - b*std avoiding global top-k sort bottlenecks."""
+    N = ptr_cur
+    dist = attn_weights[:, :, -1, :N].mean(dim=(0, 1))
+    T = a * dist.mean() - b * dist.std(unbiased=False)
+    keep_mask = dist >= T
+    keep_mask[:sink_count] = True
+    return torch.nonzero(keep_mask, as_tuple=False).squeeze(-1)`,
+
+    smallkv: `${baseHeader}
+def evict_smallkv_slm(slm_saliency, att_module: OptimizedCausalAttentionBase, budget_pct=${budgetPercent}, sink_count=${sinkCount}):
+    """SmallKV: SLM head-matched attention saliency combined with marginal Value compensation."""
+    N = att_module.ptr_cur
+    v_norm = att_module.cache_v[0, :N].norm(dim=-1).mean(dim=-1)
+    score = 0.65 * slm_saliency[:N] + 0.35 * (v_norm / v_norm.max().clamp(min=1e-6))
+    budget = max(sink_count + 1, int(round((budget_pct / 100.0) * N)))
+    top_idx = torch.topk(score[sink_count:], k=max(0, budget - sink_count)).indices + sink_count
+    return torch.cat([torch.arange(sink_count, device=top_idx.device), top_idx])`,
+
+    calidrop: `${baseHeader}
+def step_calidrop_offload(q_t, centroid_q, host_kv_store, theta1=0.65):
+    """CaliDrop: decomposes attention via cos(Q_t, C_q) < theta1 trigger to selectively reload host KV spans."""
+    cos_drift = F.cosine_similarity(q_t.reshape(1, -1), centroid_q.reshape(1, -1)).item()
+    return host_kv_store.fetch_high_salience() if cos_drift < theta1 else None`,
+
+    razor_attention: `${baseHeader}
+def apply_razor_attention(att_module: OptimizedCausalAttentionBase, is_retrieval_head, drop_indices):
+    """RazorAttention (ICLR 2025): condenses dropped keys/values on non-retrieval heads into a single compensation slot."""
+    if is_retrieval_head or drop_indices.numel() == 0:
+        return att_module.cache_k[:, :att_module.ptr_cur], att_module.cache_v[:, :att_module.ptr_cur]
+    v_comp = att_module.cache_v[:, drop_indices].mean(dim=1, keepdim=True)
+    k_comp = att_module.cache_k[:, drop_indices].mean(dim=1, keepdim=True)
+    return k_comp, v_comp`,
+
+    paged_attention: `${baseHeader}
+class PagedKVCacheAdapter:
+    """PagedAttention (vLLM, SOSP 2023): maps logical ptr_cur slots to fixed physical blocks (page_size=8) with CoW sharing."""
+    def __init__(self, page_size=8):
+        self.page_size = page_size
+        self.block_table = {}
+        self.physical_pool = []
+
+    def map_logical_to_physical(self, logical_idx: int):
+        blk_id, offset = divmod(logical_idx, self.page_size)
+        return self.block_table.get(blk_id, blk_id), offset`,
+
+    shadowkv: `${baseHeader}
+def step_shadowkv_decode(q_rope, k_pre_svd, landmarks, cpu_v_store, top_k=${budgetPercent}):
+    """ShadowKV (ICLR 2025): keeps pre-RoPE low-rank SVD keys + post-RoPE landmarks on GPU, offloads V to CPU."""
+    landmark_scores = q_rope @ landmarks.transpose(-1, -2)
+    fetch_idx = torch.topk(landmark_scores.mean(dim=1).squeeze(0), k=max(1, top_k)).indices
+    v_gpu = cpu_v_store[fetch_idx].to(q_rope.device, non_blocking=True)
+    return k_pre_svd, v_gpu`,
+
+    tailorkv: `${baseHeader}
+def route_tailorkv_layer(attn_density, att_module: OptimizedCausalAttentionBase, thresh=0.35):
+    """TailorKV (2025): routes dense layers to 1-bit sign quantization and sparse layers to CPU top-k offload."""
+    N = att_module.ptr_cur
+    if attn_density > thresh:
+        return torch.sign(att_module.cache_k[:, :N]), torch.sign(att_module.cache_v[:, :N])
+    return att_module.cache_k[:, :N].cpu(), att_module.cache_v[:, :N].cpu()`,
+
+    layerkv: `${baseHeader}
+def prefetch_layerkv_async(next_layer_cpu_kv, cuda_stream):
+    """LayerKV (2024): overlaps PCIe host->GPU prefetch of layer L+1 with attention compute of layer L under SLO."""
+    with torch.cuda.stream(cuda_stream):
+        return next_layer_cpu_kv[0].to('cuda', non_blocking=True), next_layer_cpu_kv[1].to('cuda', non_blocking=True)`,
+
+    flexgen: `${baseHeader}
+def quantize_flexgen_4bit(tensor, group_size=64):
+    """FlexGen (ICML 2023): 3-tier GPU/CPU/Disk zig-zag offload schedule + 4-bit asymmetric group compression."""
+    orig_shape = tensor.shape
+    flat = tensor.reshape(-1, group_size)
+    t_min, t_max = flat.min(dim=-1, keepdim=True).values, flat.max(dim=-1, keepdim=True).values
+    scale = (t_max - t_min).clamp(min=1e-6) / 15.0
+    q4 = torch.round((flat - t_min) / scale).to(torch.uint8)
+    return q4.reshape(orig_shape[:-1] + (-1,)), t_min, scale`,
+
+    rdkv_mckp: `${baseHeader}
+def allocate_rdkv_mckp_trizone(salience, N, sink_count=${sinkCount}):
+    """RDKV-MCKP (2026): solves Multiple-Choice Knapsack across TriZone A (sinks), B (mid), C (local window)."""
+    zone_a = torch.arange(0, min(N, sink_count + N // 8), device=salience.device)
+    zone_c = torch.arange(max(sink_count, N - max(4, int(N * 0.15))), N, device=salience.device)
+    mid_top = torch.topk(salience[zone_a.numel():zone_c[0]], k=max(1, N // 10)).indices + zone_a.numel() if zone_c[0] > zone_a.numel() else torch.empty(0, dtype=torch.long)
+    return torch.cat([zone_a, mid_top, zone_c])`,
+
+    infinigen: `${baseHeader}
+def prefetch_infinigen_speculative(q_prev_layer, U_skew, k_cpu_skewed, top_k=64):
+    """InfiniGen (OSDI 2024): uses SVD-skewed Layer L-1 queries to speculatively prefetch CPU KV columns for Layer L."""
+    approx_scores = (q_prev_layer @ U_skew) @ k_cpu_skewed.transpose(-1, -2)
+    return torch.topk(approx_scores.mean(dim=1).squeeze(0), k=min(top_k, k_cpu_skewed.shape[1])).indices`,
   };
 
   if (methodBodies[methodId]) return methodBodies[methodId];
@@ -549,59 +797,63 @@ class MultiHeadLatentAttention(nn.Module):
   },
   {
     id: 'swa_deltanet_dsa_kvsharing',
-    titleFa: 'معماری‌های SWA، DeltaNet، DSA و KV-Sharing (ch04/06–10)',
-    titleEn: 'SWA, Gated DeltaNet, DeepSeek DSA & KV-Sharing (ch04/06–10)',
-    repoPath: 'ch04/06_swa • 08_deltanet • 09_dsa • 10_kv-sharing',
+    titleFa: 'بسته معماری‌های کش چپتر ۴ (SWA، MoE، DeltaNet، DSA، KV-Sharing)',
+    titleEn: 'Chapter 4 KV Extensions (06_swa, 07_moe, 08_deltanet, 09_dsa, 10_kv-sharing)',
+    repoPath: 'ch04/06_swa • 07_moe • 08_deltanet • 09_dsa • 10_kv-sharing',
     githubUrl: 'https://github.com/rasbt/LLMs-from-scratch/tree/main/ch04/08_deltanet',
     chapter: 'Chapter 4 • Bonus 06–10',
     summaryFa:
-      'پنجره لغزان (Gemma-3)، دلتانت با حالت بازگشتی ثابت بدون رشد O(N) (Qwen3.5)، توجه پراکنده با اندیس‌گذار سریع (DeepSeek-V3.2) و اشتراک کش بین‌لایه‌ای (Gemma-4).',
-    summaryEn: 'Combines Sliding Window (06_swa), fixed-state Gated DeltaNet (08_deltanet), DSA top-k indexer (09_dsa), and Cross-Layer KV Sharing (10_kv-sharing).',
+      'پیاده‌سازی یکپارچه کرنل‌های SWA (۰۶)، ترکیب متخصصان MoE (۰۷)، دلتانت خطی (۰۸)، توجه پراکنده DSA (۰۹) و اشتراک کش بین‌لایه‌ای (۱۰).',
+    summaryEn: 'Covers SWA (06), MoE (07), Gated DeltaNet (08), DeepSeek DSA top-k indexer (09), and Cross-Layer KV Sharing (10).',
     code: () => `# Unified Kernel Dispatch across rasbt/LLMs-from-scratch ch04/06..10
-# 06_swa: Sliding Window Attention (Gemma-3 5:1 local:global)
-# 07_moe: Sparse Mixture of Experts router before KV projection
-# 08_deltanet: Gated DeltaNet fixed-size recurrent state S_t (Qwen3.5 hybrid)
+# 06_swa: Sliding Window Attention local band (q - k <= window_size)
+# 07_moe: Sparse Mixture-of-Experts Top-2 SwiGLU router before residual add
+# 08_deltanet: Fixed-state recurrent S_t (Qwen3.5 hybrid) without O(N) KV growth:
 #   S_t = alpha_t * S_{t-1} + beta_t * torch.outer(k_t, v_t - S_{t-1} @ k_t)
-# 09_dsa: DeepSeek Sparse Attention top-k lightning indexer selects k active slots
-# 10_kv-sharing: Cross-layer reuse (cache_k/cache_v shared from donor KV layer in Gemma-4)`,
+# 09_dsa: DeepSeek Sparse Attention lightning_indexer top-k active slots
+# 10_kv-sharing: Upper layer directly aliases donor cache_k/cache_v (Gemma-4)`,
   },
   {
     id: 'modern_ch05_models',
-    titleFa: 'خانواده مدل‌های مدرن فصل ۵ (Qwen3/3.5، Gemma3/4، OLMo3، Tiny-Aya، Muon)',
-    titleEn: 'Chapter 5 Modern Architectures (11_qwen3 .. 18_muon)',
+    titleFa: 'مدل‌های فصل ۵ (11_qwen3 .. 18_muon: Gemma3/4, OLMo3, TinyAya, Qwen3.5)',
+    titleEn: 'Chapter 5 Reference Models (11_qwen3 .. 18_muon)',
     repoPath: 'ch05/11_qwen3 .. 18_muon',
     githubUrl: 'https://github.com/rasbt/LLMs-from-scratch/tree/main/ch05/16_qwen3.5',
     chapter: 'Chapter 5 • 11–18',
     summaryFa:
-      'پشتیبانی مستقیم از پیکربندی‌ها و کرنل‌های Qwen3، Gemma3، OLMo3، Cohere Tiny-Aya، Qwen3.5 (DeltaNet هیبریدی)، Gemma4 (KV-Sharing) و بهینه‌ساز Muon.',
-    summaryEn: 'Full model parameterizations for Qwen3, Gemma3, OLMo3, Tiny-Aya, Qwen3.5 Hybrid DeltaNet, Gemma4 KV-Sharing, and Muon.',
-    code: ({ model }) => `# Active Model Adapter: ${model.name} (${model.rasbtRef || 'ch05'})
-# Family=${model.family} | Attention=${model.attentionType} | KV Compression=${model.kvCompressionRatio ?? 1.0}x
-# QK-Norm (Qwen3/OLMo3/Gemma3) applied prior to RoPE caching:
-q = rms_norm_q(W_query(x).view(b, n, H_q, d_h))
-k = rms_norm_k(W_key(x).view(b, n, H_kv, d_h))
-# Cached via gpt_with_kv_cache_optimized pointer slicing`,
+      'پشتیبانی مستقیم از تمام معماری‌های فصل ۵: Qwen3 (QK-Norm)، Gemma3 (5:1 SWA)، OLMo3 (Post-Norm)، Tiny-Aya، Qwen3.5 (DeltaNet هیبریدی)، Gemma4 (KV-Sharing) و Muon.',
+    summaryEn: 'Full model parameterizations for Qwen3, Gemma3 (5:1 SWA), OLMo3 (Post-Norm), Tiny-Aya, Qwen3.5, Gemma4, and Muon.',
+    code: ({ model }) => `# Active Rasbt Reference Model: ${model.name} (${model.rasbtRef || 'ch05'})
+# Family=${model.family} | Attention=${model.attentionType} | QK-Norm=${!!model.useQkNorm} | Post-Norm=${!!model.usePostNorm}
+q = rms_norm_q(W_query(x).view(b, n, ${model.numAttentionHeads}, ${getEstimatedHeadDim(model)})) if ${model.useQkNorm ? 'True' : 'False'} else W_query(x)
+k = rms_norm_k(W_key(x).view(b, n, ${model.numKvHeads}, ${getEstimatedHeadDim(model)})) if ${model.useQkNorm ? 'True' : 'False'} else W_key(x)
+# KV Cache Storage Ratio = ${model.kvCompressionRatio ?? 1.0}x via OptimizedMultiHeadKVCache`,
   },
   {
     id: 'reasoning_chC_chD',
-    titleFa: 'استدلال و کش KV در reasoning-from-scratch (فصل C و D)',
-    titleEn: 'Reasoning & Inference-Time Scaling (reasoning-from-scratch chC & chD)',
+    titleFa: 'استدلال و مقیاس‌دهی زمان اجرا در reasoning-from-scratch (فصل C و D)',
+    titleEn: 'Reasoning & Inference Scaling (reasoning-from-scratch chC & chD)',
     repoPath: 'chC/01_main-chapter-code/chC_main.ipynb & chD/chD_main.ipynb',
     githubUrl: 'https://github.com/rasbt/reasoning-from-scratch/blob/main/chC/01_main-chapter-code/chC_main.ipynb',
     chapter: 'Reasoning-from-Scratch • chC & chD',
     summaryFa:
-      'کلاس KVCache و مدل Qwen3Model از نوت‌بوک‌های فصل C و D برای مدیریت کش در زنجیره‌های طولانی <thinking> و مقیاس‌دهی زمان استنتاج.',
-    summaryEn: 'KVCache & Qwen3Model from reasoning-from-scratch chC & chD enabling long chain-of-thought (<thinking>) decoding & inference-time scaling.',
-    code: ({ mHorizon }) => `# Source: https://github.com/rasbt/reasoning-from-scratch/blob/main/chD/chD_main.ipynb
+      'کلاس KVCache و QWEN_CONFIG_06_B از chC_main.ipynb و الگوریتم تولید زنجیره تفکر از chD_main.ipynb برای اجرای دقیق Future-KL.',
+    summaryEn: 'KVCache & QWEN_CONFIG_06_B from chC_main.ipynb paired with chD_main.ipynb thinking decoding & scaling.',
+    code: ({ mHorizon }) => `# Source: https://github.com/rasbt/reasoning-from-scratch/blob/main/chC/01_main-chapter-code/chC_main.ipynb
+QWEN_CONFIG_06_B = {
+    "vocab_size": 151_936, "context_length": 40_960, "emb_dim": 1024,
+    "n_heads": 16, "n_layers": 28, "hidden_dim": 3072,
+    "head_dim": 128, "qk_norm": True, "n_kv_groups": 8, "rope_base": 1_000_000.0
+}
+
 def generate_thinking_with_kv_cache(model, token_ids, max_new_tokens=${mHorizon}, eos_id=None):
-    kv_cache = KVCache(n_layers=model.cfg["n_layers"])
+    kv_cache = KVCache(n_layers=QWEN_CONFIG_06_B["n_layers"])
     logits = model(token_ids, cache=kv_cache)[:, -1, :]
-    for step in range(max_new_tokens):
+    for _ in range(max_new_tokens):
         next_tok = logits.argmax(dim=-1, keepdim=True)
         token_ids = torch.cat([token_ids, next_tok], dim=1)
         if eos_id is not None and next_tok.item() == eos_id:
             break
-        # Single-token cached forward (future step distribution P_k tracked by Future-KL!)
         logits = model(next_tok, cache=kv_cache)[:, -1, :]
     return token_ids`,
   },
