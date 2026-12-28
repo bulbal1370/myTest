@@ -56,10 +56,12 @@ export function tokenizePromptOptimized(
 export class OptimizedMultiHeadKVCache {
   public readonly numLayers: number;
   public readonly numKvHeads: number;
-  public readonly windowSize: number;
+  public windowSize: number;
   public readonly headDim: number;
   public ptrCur: number = 0;
   public shiftEvents: number = 0;
+  /** Explicit absolute position ids per active cache slot (mirrors fk_scratch/fk/kv_cache.py `self.pos`). */
+  public positionIds: number[] = [];
 
   // [layer][kvHead][slot][dim]
   public cacheK: Float32Array[][][];
@@ -81,11 +83,25 @@ export class OptimizedMultiHeadKVCache {
         Array.from({ length: this.windowSize }, () => new Float32Array(this.headDim))
       )
     );
+    this.positionIds = [];
+  }
+
+  /** Geometric buffer growth helper matching fk_scratch/fk/kv_cache.py::_next_capacity. */
+  public static nextCapacity(required: number, minimum: number = 64): number {
+    const cap = Math.max(required, minimum);
+    let p = 1;
+    while (p < cap) p *= 2;
+    return p;
+  }
+
+  public get length(): number {
+    return this.ptrCur;
   }
 
   public resetCache(): void {
     this.ptrCur = 0;
     this.shiftEvents = 0;
+    this.positionIds = [];
     for (let l = 0; l < this.numLayers; l++) {
       for (let h = 0; h < this.numKvHeads; h++) {
         for (let s = 0; s < this.windowSize; s++) {
@@ -103,7 +119,8 @@ export class OptimizedMultiHeadKVCache {
   public appendToken(
     kBatch: Float32Array[][],
     vBatch: Float32Array[][],
-    sinkCount: number
+    sinkCount: number,
+    absPos?: number
   ): number {
     if (this.ptrCur + 1 > this.windowSize) {
       const protectedSinks = Math.min(sinkCount, this.windowSize - 2);
@@ -116,6 +133,12 @@ export class OptimizedMultiHeadKVCache {
           }
         }
       }
+      if (this.positionIds.length > protectedSinks + shift) {
+        this.positionIds = [
+          ...this.positionIds.slice(0, protectedSinks),
+          ...this.positionIds.slice(protectedSinks + shift),
+        ];
+      }
       this.ptrCur = this.windowSize - 1;
       this.shiftEvents++;
     }
@@ -127,14 +150,43 @@ export class OptimizedMultiHeadKVCache {
         this.cacheV[l][h][writePos].set(vBatch[l][h]);
       }
     }
+    this.positionIds[writePos] = absPos ?? writePos;
     this.ptrCur += 1;
     return writePos;
+  }
+
+  /**
+   * Compact every layer to the columns selected by `keep` (bool mask or indices)
+   * while preserving original `positionIds` (NO re-indexing — matches fk_scratch `keep_columns`).
+   */
+  public keepColumns(keep: boolean[] | number[]): void {
+    const indices: number[] =
+      typeof keep[0] === 'boolean'
+        ? (keep as boolean[]).reduce<number[]>((acc, v, i) => (v && i < this.ptrCur ? (acc.push(i), acc) : acc), [])
+        : (keep as number[]).filter((i) => i >= 0 && i < this.ptrCur);
+
+    const newLen = indices.length;
+    for (let l = 0; l < this.numLayers; l++) {
+      for (let h = 0; h < this.numKvHeads; h++) {
+        const tmpK = indices.map((idx) => new Float32Array(this.cacheK[l][h][idx]));
+        const tmpV = indices.map((idx) => new Float32Array(this.cacheV[l][h][idx]));
+        for (let s = 0; s < newLen; s++) {
+          this.cacheK[l][h][s].set(tmpK[s]);
+          this.cacheV[l][h][s].set(tmpV[s]);
+        }
+      }
+    }
+    if (this.positionIds.length > 0) {
+      this.positionIds = indices.map((idx) => this.positionIds[idx] ?? idx);
+    }
+    this.ptrCur = newLen;
   }
 
   public cloneShallow(): OptimizedMultiHeadKVCache {
     const copy = new OptimizedMultiHeadKVCache(this.numLayers, this.numKvHeads, this.windowSize, this.headDim);
     copy.ptrCur = this.ptrCur;
     copy.shiftEvents = this.shiftEvents;
+    copy.positionIds = [...this.positionIds];
     for (let l = 0; l < this.numLayers; l++) {
       for (let h = 0; h < this.numKvHeads; h++) {
         for (let s = 0; s < this.ptrCur; s++) {
@@ -145,6 +197,46 @@ export class OptimizedMultiHeadKVCache {
     }
     return copy;
   }
+}
+
+/**
+ * Exact 1D AvgPool matching torch F.avg_pool1d (count_include_pad=True, zero padding).
+ * Mirrors anghezi/fk_scratch/fk/kv_methods/snapkv.py::_pool_1d.
+ */
+function pool1dAvg(x: number[], kernelSize: number = 5): number[] {
+  const n = x.length;
+  if (n === 0 || kernelSize <= 1) return x.slice();
+  const pad = Math.floor(kernelSize / 2);
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let k = -pad; k <= pad; k++) {
+      const idx = i + k;
+      if (idx >= 0 && idx < n) s += x[idx];
+    }
+    out[i] = s / kernelSize;
+  }
+  return out;
+}
+
+/**
+ * Exact 1D MaxPool matching torch F.max_pool1d (-Infinity padding, NOT edge padding).
+ * Mirrors anghezi/fk_scratch/fk/kv_methods/snapkv.py::_max_pool_1d (round-6 parity fix).
+ */
+function pool1dMax(x: number[], kernelSize: number = 5): number[] {
+  const n = x.length;
+  if (n === 0 || kernelSize <= 1) return x.slice();
+  const pad = Math.floor(kernelSize / 2);
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    let mx = -Infinity;
+    for (let k = -pad; k <= pad; k++) {
+      const idx = i + k;
+      if (idx >= 0 && idx < n && x[idx] > mx) mx = x[idx];
+    }
+    out[i] = Number.isFinite(mx) ? mx : 0;
+  }
+  return out;
 }
 
 function hashString(str: string): number {
@@ -1228,6 +1320,10 @@ export interface LiveMethodEvaluation {
   latencyMs: number;
   retainedSet: Set<number>;
   scores: number[];
+  /** False for pure index/keep-all rules (`full_kv`, `first_k`, `last_k`, `streaming_llm`), excluded from X8. */
+  hasScores?: boolean;
+  /** True when method shares the cumulative received-attention functional (duo/fastgen/h2o/rdkv disclosure). */
+  isCoMovingAttentionGroup?: boolean;
 }
 
 export interface FullOptimizedRunOutput {
@@ -1693,17 +1789,16 @@ export function runUnifiedOptimizedKvSimulation(
     return obsAttn / (denom * totalHeadsFlat);
   });
   const maxObs = Math.max(...obsRaw, 1e-9);
-  scoresByMethod['snapkv'] = obsRaw.map((_, i) => {
-    const prev = obsRaw[Math.max(0, i - 1)] / maxObs;
-    const curr = obsRaw[i] / maxObs;
-    const next = obsRaw[Math.min(N - 1, i + 1)] / maxObs;
-    return 0.25 * prev + 0.5 * curr + 0.25 * next;
-  });
+  const obsNorm = obsRaw.map((v) => v / maxObs);
+  // Exact torch F.avg_pool1d(kernel=5, padding=2, count_include_pad=True) per fk_scratch/fk/kv_methods/snapkv.py
+  scoresByMethod['snapkv'] = pool1dAvg(obsNorm, 5);
+  // Exact torch F.max_pool1d(kernel=5, padding=2, pad=-inf) per round-6 parity fix for adakv/pyramidkv/rocketkv
+  const obsMaxPooled = pool1dMax(obsNorm, 5);
 
-  scoresByMethod['adakv'] = scoresByMethod['snapkv'].map(
+  scoresByMethod['adakv'] = obsMaxPooled.map(
     (s, i) => s * (1 + 2.5 * tokenFeatures[i].headVariance) + 0.12 * tokenFeatures[i].alphaMax
   );
-  scoresByMethod['pyramidkv'] = scoresByMethod['snapkv'].map(
+  scoresByMethod['pyramidkv'] = obsMaxPooled.map(
     (s, i) => s * 0.94 + 0.06 * tokenFeatures[i].alphaMean
   );
   scoresByMethod['sparq'] = rawTokens.map((_, i) => {
@@ -1718,7 +1813,7 @@ export function runUnifiedOptimizedKvSimulation(
     }
     return 0.65 * tokenFeatures[i].alphaMax + 0.35 * pageMax;
   });
-  scoresByMethod['rocketkv'] = scoresByMethod['snapkv'].map(
+  scoresByMethod['rocketkv'] = obsMaxPooled.map(
     (s, i) => 0.45 * s + 0.55 * scoresByMethod['sparq'][i]
   );
   scoresByMethod['specattn'] = rawTokens.map((_, i) => {
@@ -1864,6 +1959,9 @@ export function runUnifiedOptimizedKvSimulation(
 
     const measured = evaluateRetainedMask(mRetained);
 
+    const nonScoredIds = new Set(['full_kv', 'first_k', 'last_k', 'streaming_llm']);
+    const coMovingIds = new Set(['duo_attention', 'fastgen', 'h2o', 'rdkv']);
+
     return {
       methodId: meta.id,
       spearmanRho: Number(spearmanRho.toFixed(3)),
@@ -1876,6 +1974,8 @@ export function runUnifiedOptimizedKvSimulation(
       latencyMs: Math.max(1, Math.round(performance.now() - tMethod0) + (meta.latencyMs ?? 12) * 0.25),
       retainedSet: mRetained,
       scores: mScores,
+      hasScores: !nonScoredIds.has(meta.id),
+      isCoMovingAttentionGroup: coMovingIds.has(meta.id),
     };
   });
 
@@ -2200,6 +2300,245 @@ export function computeGroupShapleyAudit(
     exaggerationRatio: Number(exaggerationRatio.toFixed(3)),
     shapleySpearmanRho: Number(rhoShapley.toFixed(3)),
     nonSinkCount: nonSinkIndices.length,
+  };
+}
+
+/**
+ * Remove-only keep-set damage evaluation mirroring anghezi/fk_scratch/fk/methods.py::eval_keep_sets_remove
+ * and fk/extra_baseline.py (`oracle_keep_damage`): physically deletes dropped prompt tokens while
+ * preserving original RoPE position_ids of retained slots + continuation Y[:-1].
+ */
+export function evaluateKeepSetRemoveOnly(
+  sample: PromptSample,
+  keepIndices: Set<number>,
+  modelConfig: HFModelConfig = DEFAULT_HF_MODELS[0],
+  sinkCount: number = 4,
+  mHorizon: number = 16
+): { klRemoveMean: number; deltaNllRemove: number; keptCount: number; totalTokens: number } {
+  const fertility = sample.language === 'fa' ? modelConfig.persianFertility : modelConfig.englishFertility;
+  const rawTokens = tokenizePromptOptimized(sample.prompt, sample.language, fertility);
+  const N = Math.max(2, rawTokens.length);
+  const rawContTokens = tokenizePromptOptimized(
+    sample.fixedContinuation || 'Answer confirmed.',
+    sample.language,
+    fertility
+  );
+  const contTokens = rawContTokens.length > 0 ? rawContTokens : ['Answer'];
+  const m = Math.max(4, Math.min(mHorizon, Math.max(contTokens.length, Math.min(mHorizon, 24))));
+  const kernel = buildRasbtTransformerKernel(modelConfig, N);
+
+  const evidenceSet = new Set<number>(sample.evidenceIndices || []);
+  const needleClean = (sample.needle || '').toLowerCase();
+  rawTokens.forEach((t, i) => {
+    if (needleClean && t.length >= 2 && needleClean.includes(t.toLowerCase())) evidenceSet.add(i);
+  });
+  const targetBuckets = contTokens.map((ct) => tokenToVocabBucket(ct, kernel.vocabBuckets));
+  const primaryBucket = targetBuckets[0] ?? 0;
+
+  const embeddings = rawTokens.map((tok, i) =>
+    buildTokenEmbedding(tok, i, kernel.vocabBuckets, kernel.dim, evidenceSet.has(i), i < sinkCount, evidenceSet.has(i) ? primaryBucket : null, modelConfig.positionalEncoding)
+  );
+  const posIds = rawTokens.map((_, i) => i);
+  const fullMask = new Array<boolean>(N).fill(true);
+
+  const basePrefill = runSequencePrefill({
+    embeddings: embeddings.slice(0, N - 1),
+    positionIds: posIds.slice(0, N - 1),
+    attentionMask: fullMask.slice(0, N - 1),
+    kernel,
+    model: modelConfig,
+    sinkCount,
+    windowSize: N + m + 4,
+    skipTensors: true,
+  });
+
+  const contStepEmbs: Float32Array[] = [];
+  const baseContPos: number[] = [];
+  for (let s = 1; s < m; s++) {
+    const cTok = contTokens[(s - 1) % contTokens.length] || 'token';
+    const tb = targetBuckets[(s - 1) % Math.max(1, targetBuckets.length)] ?? primaryBucket;
+    const pos = N - 1 + s;
+    contStepEmbs.push(buildTokenEmbedding(cTok, pos, kernel.vocabBuckets, kernel.dim, true, false, tb, modelConfig.positionalEncoding));
+    baseContPos.push(pos);
+  }
+  const baseProbs = runAutoregressiveDecode({
+    prefill: basePrefill,
+    prefixLen: N - 1,
+    kernel,
+    model: modelConfig,
+    stepEmbeddings: [embeddings[N - 1], ...contStepEmbs],
+    stepPosIds: [N - 1, ...baseContPos],
+    sinkCount,
+    temperature: 1.0,
+    cacheSlotMask: fullMask,
+  }).stepProbs;
+
+  // Build physically compacted sequence preserving original RoPE position_ids (remove_gap)
+  const keptList = Array.from(new Set(Array.from(keepIndices).filter((idx) => idx >= 0 && idx < N))).sort((a, b) => a - b);
+  if (keptList.length === 0) keptList.push(0);
+  if (keptList.length >= N) {
+    return { klRemoveMean: 0, deltaNllRemove: 0, keptCount: N, totalTokens: N };
+  }
+
+  const subEmbs = keptList.map((idx) => embeddings[idx]);
+  const subPos = keptList.slice();
+  const subLen = subEmbs.length;
+  const subPrefLen = Math.max(1, subLen - 1);
+  const subMask = new Array<boolean>(subLen).fill(true);
+
+  const rmPrefill = runSequencePrefill({
+    embeddings: subEmbs.slice(0, subPrefLen),
+    positionIds: subPos.slice(0, subPrefLen),
+    attentionMask: subMask.slice(0, subPrefLen),
+    kernel,
+    model: modelConfig,
+    sinkCount: Math.min(sinkCount, subLen),
+    windowSize: subLen + m + 4,
+    skipTensors: true,
+  });
+
+  const rmProbs = runAutoregressiveDecode({
+    prefill: rmPrefill,
+    prefixLen: subPrefLen,
+    kernel,
+    model: modelConfig,
+    stepEmbeddings: [subEmbs[subLen - 1], ...contStepEmbs],
+    stepPosIds: [subPos[subLen - 1], ...baseContPos],
+    sinkCount: Math.min(sinkCount, subLen),
+    temperature: 1.0,
+    cacheSlotMask: subMask,
+  }).stepProbs;
+
+  let klSum = 0;
+  let baseNllSum = 0;
+  let rmNllSum = 0;
+  for (let k = 0; k < m; k++) {
+    klSum += computeStepDivergence(baseProbs[k], rmProbs[k], 'kl');
+    const tb = targetBuckets[k % Math.max(1, targetBuckets.length)] ?? primaryBucket;
+    baseNllSum += -Math.log(Math.max(1e-12, baseProbs[k][tb] ?? 1e-6));
+    rmNllSum += -Math.log(Math.max(1e-12, rmProbs[k][tb] ?? 1e-6));
+  }
+  return {
+    klRemoveMean: Number((klSum / m).toFixed(5)),
+    deltaNllRemove: Number(((rmNllSum - baseNllSum) / m).toFixed(5)),
+    keptCount: keptList.length,
+    totalTokens: N,
+  };
+}
+
+/**
+ * X2 Position-Policy Diagnostic mirroring anghezi/fk_scratch/fk/experiments.py::x2:
+ * Compares canonical `remove_gap` (original RoPE positions kept) against `remove_compact`
+ * (positions re-indexed contiguously) — both strictly physical token deletions.
+ */
+export function runX2RemoveGapVsCompactDiagnostic(
+  sample: PromptSample,
+  modelConfig: HFModelConfig = DEFAULT_HF_MODELS[0],
+  sinkCount: number = 4,
+  mHorizon: number = 12
+): {
+  spearmanGapCompact: number;
+  kendallGapCompact: number;
+  jaccardTop20: number;
+  sumRatioCompactGap: number;
+  gapScores: number[];
+  compactScores: number[];
+} {
+  const gapRun = runUnifiedOptimizedKvSimulation(sample, 'remove', 'kl', 'max', mHorizon, 20, sinkCount, modelConfig, 1.0, {
+    unguardedBoundaryBug: false,
+  });
+  const compactRun = runUnifiedOptimizedKvSimulation(sample, 'remove', 'kl', 'max', mHorizon, 20, sinkCount, modelConfig, 1.0, {
+    unguardedBoundaryBug: true,
+  });
+  const gapScores = gapRun.scoresByMethod['idea6_oracle_remove'];
+  const compactScores = compactRun.scoresByMethod['idea6_oracle_remove'];
+  const nonSinkGap = gapScores.slice(sinkCount);
+  const nonSinkCompact = compactScores.slice(sinkCount);
+
+  const k = Math.max(1, Math.round(0.2 * gapScores.length));
+  const topSet = (arr: number[]) =>
+    new Set(
+      arr
+        .map((v, i) => ({ v, i }))
+        .slice(sinkCount)
+        .sort((a, b) => b.v - a.v)
+        .slice(0, k)
+        .map((x) => x.i)
+    );
+  const aTop = topSet(gapScores);
+  const bTop = topSet(compactScores);
+  let inter = 0;
+  const uni = new Set<number>(aTop);
+  bTop.forEach((idx) => {
+    if (aTop.has(idx)) inter++;
+    uni.add(idx);
+  });
+
+  const sumGap = gapScores.reduce((s, v) => s + v, 0);
+  const sumCompact = compactScores.reduce((s, v) => s + v, 0);
+
+  return {
+    spearmanGapCompact: Number(computeSpearmanRankCorrelation(nonSinkGap, nonSinkCompact).toFixed(4)),
+    kendallGapCompact: Number(computeKendallTau(nonSinkGap, nonSinkCompact).toFixed(4)),
+    jaccardTop20: Number((inter / Math.max(1, uni.size)).toFixed(4)),
+    sumRatioCompactGap: Number((sumCompact / Math.max(1e-9, sumGap)).toFixed(4)),
+    gapScores,
+    compactScores,
+  };
+}
+
+/**
+ * X9 Continuation Stability Diagnostic mirroring anghezi/fk_scratch/fk/experiments.py::x9:
+ * Evaluates canonical `remove_gap` importance under greedy (T=1.0 deterministic) vs sampled (T=0.8)
+ * vs alternate gold continuation.
+ */
+export function runX9ContinuationStabilityAudit(
+  sample: PromptSample,
+  modelConfig: HFModelConfig = DEFAULT_HF_MODELS[0],
+  sinkCount: number = 4,
+  mHorizon: number = 12
+): {
+  spearmanGreedySampled: number;
+  spearmanGreedyGold: number;
+  jaccardTop20GreedySampled: number;
+} {
+  const greedyRun = runUnifiedOptimizedKvSimulation(sample, 'remove', 'kl', 'max', mHorizon, 20, sinkCount, modelConfig, 1.0);
+  const sampledRun = runUnifiedOptimizedKvSimulation(sample, 'remove', 'kl', 'max', mHorizon, 20, sinkCount, modelConfig, 0.8);
+  const goldSample: PromptSample = {
+    ...sample,
+    fixedContinuation: sample.needle
+      ? `Confirmed reference answer: ${sample.needle}.`
+      : 'Verified final conclusion.',
+  };
+  const goldRun = runUnifiedOptimizedKvSimulation(goldSample, 'remove', 'kl', 'max', mHorizon, 20, sinkCount, modelConfig, 1.0);
+
+  const gS = greedyRun.scoresByMethod['idea6_oracle_remove'];
+  const sS = sampledRun.scoresByMethod['idea6_oracle_remove'];
+  const gdS = goldRun.scoresByMethod['idea6_oracle_remove'];
+
+  const k = Math.max(1, Math.round(0.2 * gS.length));
+  const topIds = (arr: number[]) =>
+    new Set(
+      arr
+        .map((v, i) => ({ v, i }))
+        .slice(sinkCount)
+        .sort((a, b) => b.v - a.v)
+        .slice(0, k)
+        .map((x) => x.i)
+    );
+  const tg = topIds(gS);
+  const ts = topIds(sS);
+  let inter = 0;
+  const uni = new Set<number>(tg);
+  ts.forEach((x) => {
+    if (tg.has(x)) inter++;
+    uni.add(x);
+  });
+
+  return {
+    spearmanGreedySampled: Number(computeSpearmanRankCorrelation(gS.slice(sinkCount), sS.slice(sinkCount)).toFixed(4)),
+    spearmanGreedyGold: Number(computeSpearmanRankCorrelation(gS.slice(sinkCount), gdS.slice(sinkCount)).toFixed(4)),
+    jaccardTop20GreedySampled: Number((inter / Math.max(1, uni.size)).toFixed(4)),
   };
 }
 

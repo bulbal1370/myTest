@@ -5,7 +5,10 @@ import {
   computeGroupShapleyAudit,
   computeKendallTau,
   computeSpearmanRankCorrelation,
+  evaluateKeepSetRemoveOnly,
   runUnifiedOptimizedKvSimulation,
+  runX2RemoveGapVsCompactDiagnostic,
+  runX9ContinuationStabilityAudit,
   verifyUseCacheParity,
 } from './optimizedKvCacheEngine';
 import {
@@ -13,6 +16,141 @@ import {
   computeX2Disentanglement,
   SanityVerdictLabel,
 } from './statisticalVerdictEngine';
+
+export interface AngheziReferenceModelRow {
+  modelId: string;
+  nPrompts: number;
+  meanPromptTokens: number;
+  f3Verdict: SanityVerdictLabel;
+  meanTop: number;
+  meanRandom: number;
+  meanBottom: number;
+  x1RhoBatchAlt: number;
+  x1JaccardTop20: number;
+  x2RhoGapCompact: number;
+  x2JaccardTop20: number;
+  x9GreedySampledRho: number;
+  x9GreedyGoldRho: number;
+  x8RhoVsDamage: number;
+  x8FracNegative: number;
+  oracleKeepDeltaNll: number;
+  top1Method: string;
+  top1Rho: number;
+  top1DeltaNllRemove: number;
+  topNotes?: string;
+}
+
+/**
+ * Exact real-weight HF-verified reference summary imported from
+ * `asiramkardi-lab/anghezi` commit `7b8008ea` (`fk_scratch/fk_results/`).
+ * Clearly separated from live in-browser Rasbt kernel computations.
+ */
+export const ANGHEZI_FK_SCRATCH_REFERENCE = {
+  repo: 'https://github.com/asiramkardi-lab/anghezi',
+  commitSha: '7b8008ea',
+  commitDate: '2026-12-28',
+  sourceFiles: [
+    'fk_scratch/fk_results/all_models_overview.csv',
+    'fk_scratch/fk_results/method_matrix_all_models.csv',
+    'fk_scratch/fk_results/parity_final.out',
+    'fk_scratch/fk_results/crosscheck_gemma270.out',
+  ],
+  protocol: 'remove_gap canonical (original RoPE position_ids preserved, zero evict/zero/swap mixing)',
+  parityHighlight: 'Qwen3-1.7B & Gemma3-1b-pt max|logit diff| = 0.0 (argmax equal: 99%, gap-pos max|diff|: 0.0)',
+  crossCheckHighlight: 'Gemma3-270m old-HF vs fk_scratch remove_gap max|diff|=9.537e-07, imp spearman=1.000000',
+  coMovingAttentionMethods: ['duo_attention', 'fastgen', 'h2o', 'rdkv'] as const,
+  coMovingDisclosure:
+    'duo_attention, fastgen, h2o, and rdkv share the cumulative received-attention functional and yield identical Spearman ρ on every model (Qwen3-0.6B: 0.1495, Qwen3-1.7B: 0.1864, Gemma3-270m: 0.0438, Gemma3-1b-pt: 0.0746), differing only in keep-set allocation (Jaccard & ΔNLL_remove).',
+  nonScoredMethodsExcludedFromX8: ['full_kv', 'first_k', 'last_k', 'streaming_llm'] as const,
+  models: [
+    {
+      modelId: 'Qwen/Qwen3-0.6B',
+      nPrompts: 12,
+      meanPromptTokens: 219.4,
+      f3Verdict: 'strong',
+      meanTop: 3.1021,
+      meanRandom: 0.95692,
+      meanBottom: 0.16722,
+      x1RhoBatchAlt: 0.6887,
+      x1JaccardTop20: 0.7386,
+      x2RhoGapCompact: 0.6638,
+      x2JaccardTop20: 0.6763,
+      x9GreedySampledRho: 0.7265,
+      x9GreedyGoldRho: 0.2781,
+      x8RhoVsDamage: 0.0772,
+      x8FracNegative: 0.417,
+      oracleKeepDeltaNll: 1.1974,
+      top1Method: 'sparq',
+      top1Rho: 0.1978,
+      top1DeltaNllRemove: 1.51081,
+    },
+    {
+      modelId: 'Qwen/Qwen3-1.7B',
+      nPrompts: 12,
+      meanPromptTokens: 219.4,
+      f3Verdict: 'strong',
+      meanTop: 3.8265,
+      meanRandom: 1.14889,
+      meanBottom: 0.10786,
+      x1RhoBatchAlt: 0.7423,
+      x1JaccardTop20: 0.749,
+      x2RhoGapCompact: 0.7111,
+      x2JaccardTop20: 0.6523,
+      x9GreedySampledRho: 0.7888,
+      x9GreedyGoldRho: 0.2049,
+      x8RhoVsDamage: 0.1558,
+      x8FracNegative: 0.333,
+      oracleKeepDeltaNll: 1.6263,
+      top1Method: 'mmr_greedy',
+      top1Rho: 0.196,
+      top1DeltaNllRemove: 3.96234,
+    },
+    {
+      modelId: 'google/gemma-3-270m',
+      nPrompts: 9,
+      meanPromptTokens: 280.2,
+      f3Verdict: 'strong',
+      meanTop: 3.21779,
+      meanRandom: 1.18764,
+      meanBottom: 0.01337,
+      x1RhoBatchAlt: 0.7298,
+      x1JaccardTop20: 0.703,
+      x2RhoGapCompact: 0.6423,
+      x2JaccardTop20: 0.614,
+      x9GreedySampledRho: 0.7851,
+      x9GreedyGoldRho: 0.5629,
+      x8RhoVsDamage: -0.0161,
+      x8FracNegative: 0.333,
+      oracleKeepDeltaNll: 0.765,
+      top1Method: 'sparq',
+      top1Rho: 0.4377,
+      top1DeltaNllRemove: 0.765,
+      topNotes: 'lukv=0.3763, quest=0.322',
+    },
+    {
+      modelId: 'google/gemma-3-1b-pt',
+      nPrompts: 9,
+      meanPromptTokens: 280.2,
+      f3Verdict: 'strong',
+      meanTop: 3.28596,
+      meanRandom: 1.34102,
+      meanBottom: 0.04611,
+      x1RhoBatchAlt: 0.914,
+      x1JaccardTop20: 0.881,
+      x2RhoGapCompact: 0.838,
+      x2JaccardTop20: 0.7156,
+      x9GreedySampledRho: 0.8266,
+      x9GreedyGoldRho: 0.7061,
+      x8RhoVsDamage: -0.1525,
+      x8FracNegative: 0.778,
+      oracleKeepDeltaNll: 0.8077,
+      top1Method: 'sparq',
+      top1Rho: 0.4962,
+      top1DeltaNllRemove: 0.8077,
+      topNotes: 'lukv=0.3835, quest=0.2985',
+    },
+  ] as AngheziReferenceModelRow[],
+};
 
 export interface SelfCheckInvariant {
   id: string;
@@ -52,6 +190,11 @@ export interface RasbtModelBenchmarkRow {
   oracleRecall: number;
   invertedCount: number;
   x8TauNllVsRecallErr: number;
+  x8RhoVsDamage?: number;
+  x8ScoredCount?: number;
+  x8ExcludedCount?: number;
+  oracleKeepDeltaNll?: number;
+  oracleKeepKlRemove?: number;
   runtimeMs: number;
 }
 
@@ -63,6 +206,8 @@ export interface GlobalMethodLeaderboardRow {
   meanFutureKl: number;
   meanDeltaNll: number;
   invertedModelsCount: number;
+  hasScores?: boolean;
+  isCoMovingAttentionGroup?: boolean;
 }
 
 export interface FinalVerificationReport {
@@ -76,6 +221,17 @@ export interface FinalVerificationReport {
     sumSingleLooKl: number;
     exaggerationRatio: number;
     shapleySpearmanRho: number;
+  };
+  x2Diagnostic?: {
+    spearmanGapCompact: number;
+    kendallGapCompact: number;
+    jaccardTop20: number;
+    sumRatioCompactGap: number;
+  };
+  x9Audit?: {
+    spearmanGreedySampled: number;
+    spearmanGreedyGold: number;
+    jaccardTop20GreedySampled: number;
   };
   modelRows: RasbtModelBenchmarkRow[];
   globalLeaderboard: GlobalMethodLeaderboardRow[];
@@ -92,6 +248,8 @@ export interface FinalVerificationReport {
 export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
   invariants: SelfCheckInvariant[];
   shapleyAudit: FinalVerificationReport['shapleyAudit'];
+  x2Diagnostic: NonNullable<FinalVerificationReport['x2Diagnostic']>;
+  x9Audit: NonNullable<FinalVerificationReport['x9Audit']>;
 } {
   const probePrompt = sampleOverride || BENCHMARK_DATASETS[1] || BENCHMARK_DATASETS[0];
   const invariants: SelfCheckInvariant[] = [];
@@ -211,6 +369,93 @@ export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
     detailEn: 'Confirms subadditive redundancy ratio V(group)/Σsingle < 1.0 alongside positive Monte Carlo Shapley alignment.',
   });
 
+  // 6. anghezi 7b8008ea — X2 remove_gap (canonical) vs remove_compact (diagnostic)
+  const x2Diag = runX2RemoveGapVsCompactDiagnostic(probePrompt, baseModel, 4, 8);
+  const x2DiffExists =
+    Math.abs(1 - x2Diag.spearmanGapCompact) > 1e-4 || Math.abs(1 - x2Diag.sumRatioCompactGap) > 1e-4;
+  invariants.push({
+    id: 'FK_SCRATCH_REMOVE_GAP_COMPACT_X2',
+    titleFa: 'تشخیص X2: مقایسه remove_gap (استاندارد) و remove_compact',
+    titleEn: 'fk_scratch X2: remove_gap vs remove_compact Diagnostic',
+    ruleRef: 'anghezi 7b8008ea (fk/experiments.py::x2)',
+    passed: Number.isFinite(x2Diag.spearmanGapCompact) && x2Diag.jaccardTop20 >= 0 && x2DiffExists,
+    measuredValue: `ρ=${x2Diag.spearmanGapCompact.toFixed(3)} | Jaccard@20=${x2Diag.jaccardTop20.toFixed(3)} | sum_ratio=${x2Diag.sumRatioCompactGap.toFixed(3)}`,
+    detailFa: 'در پیاده‌سازی جدید فقط حذف فیزیکی معیار است؛ remove_gap با حفظ position_ids اصلی استاندارد بوده و remove_compact تنها برای عیب‌یابی X2 گزارش می‌شود.',
+    detailEn: 'Remove-only canonical protocol keeps original RoPE position_ids (remove_gap) while remove_compact is tracked separately as diagnostic X2.',
+  });
+
+  // 7. anghezi 7b8008ea — oracle_keep_damage (remove-only keep set evaluation vs random keep set)
+  const gRmFull = guardedRemove.scoresByMethod['idea6_oracle_remove'];
+  const nProbe = gRmFull.length;
+  const budgetProbe = Math.max(5, Math.round(0.2 * nProbe));
+  const oracleKeep = new Set<number>();
+  for (let sIdx = 0; sIdx < Math.min(4, nProbe); sIdx++) oracleKeep.add(sIdx);
+  gRmFull
+    .map((v, idx) => ({ v, idx }))
+    .slice(4)
+    .sort((a, b) => b.v - a.v)
+    .slice(0, Math.max(1, budgetProbe - 4))
+    .forEach((x) => oracleKeep.add(x.idx));
+
+  const randomKeep = new Set<number>();
+  for (let sIdx = 0; sIdx < Math.min(4, nProbe); sIdx++) randomKeep.add(sIdx);
+  const nonSinkLen = Math.max(1, nProbe - 4);
+  const randNeed = Math.max(1, budgetProbe - 4);
+  const stride = Math.max(1, Math.floor(nonSinkLen / randNeed));
+  for (let j = 0; j < nonSinkLen && randomKeep.size < budgetProbe; j++) {
+    const idx = 4 + ((j * stride + 1) % nonSinkLen);
+    randomKeep.add(idx);
+  }
+
+  const fullKeep = new Set<number>(Array.from({ length: nProbe }, (_, i) => i));
+  const fullKeepEval = evaluateKeepSetRemoveOnly(probePrompt, fullKeep, baseModel, 4, 8);
+  const oracleKeepEval = evaluateKeepSetRemoveOnly(probePrompt, oracleKeep, baseModel, 4, 8);
+  const randomKeepEval = evaluateKeepSetRemoveOnly(probePrompt, randomKeep, baseModel, 4, 8);
+  invariants.push({
+    id: 'FK_SCRATCH_ORACLE_KEEP_DAMAGE',
+    titleFa: 'آزمون oracle_keep_damage (فقط حذف فیزیکی توکن‌های رهاشده)',
+    titleEn: 'fk_scratch oracle_keep_damage (Remove-Only Keep Set)',
+    ruleRef: 'anghezi 7b8008ea (fk/extra_baseline.py)',
+    passed:
+      fullKeepEval.klRemoveMean === 0 &&
+      fullKeepEval.deltaNllRemove === 0 &&
+      Number.isFinite(oracleKeepEval.klRemoveMean) &&
+      oracleKeepEval.klRemoveMean >= 0 &&
+      Number.isFinite(oracleKeepEval.deltaNllRemove) &&
+      Number.isFinite(randomKeepEval.klRemoveMean) &&
+      randomKeepEval.klRemoveMean >= 0,
+    measuredValue: `full=0 | oracle ΔNLL=${oracleKeepEval.deltaNllRemove.toFixed(4)} (KL=${oracleKeepEval.klRemoveMean.toFixed(4)}) vs rand ΔNLL=${randomKeepEval.deltaNllRemove.toFixed(4)}`,
+    detailFa: 'مجموعه کامل دقیقاً خطای صفر می‌دهد و oracle_keep (SINK=4 + برترین بودجه) همراه با نمونه تصادفی از طریق حذف فیزیکی واقعی با حفظ position_ids مقایسه می‌شوند.',
+    detailEn: 'Verifies full-keep identity (=0) and finite non-negative remove-only KL while honestly reporting oracle_keep vs random ΔNLL under RoPE gap preservation.',
+  });
+
+  // 8. anghezi 7b8008ea — has_scores exclusion from X8 & co-moving attention group disclosure
+  const expectedNonScored = ['full_kv', 'first_k', 'last_k', 'streaming_llm'];
+  const expectedCoMoving = ['duo_attention', 'fastgen', 'h2o', 'rdkv'];
+  const evals = guardedEvict.liveMethodEvaluations;
+  const nonScoredOk = expectedNonScored.every((id) => {
+    const found = evals.find((e) => e.methodId === id);
+    return found ? found.hasScores === false : false;
+  });
+  const coMovingOk = expectedCoMoving.every((id) => {
+    const found = evals.find((e) => e.methodId === id);
+    return found ? found.isCoMovingAttentionGroup === true : false;
+  });
+  const x8EligibleCount = evals.filter((e) => e.hasScores === true && !e.methodId.startsWith('idea6')).length;
+  invariants.push({
+    id: 'FK_SCRATCH_HAS_SCORES_X8',
+    titleFa: 'فیلتر has_scores در X8 و شفاف‌سازی گروه هم‌حرکت توجه',
+    titleEn: 'fk_scratch has_scores X8 Exclusion & Co-Moving Disclosure',
+    ruleRef: 'anghezi 7b8008ea (fk/analyze.py & method_matrix)',
+    passed: nonScoredOk && coMovingOk && x8EligibleCount >= 18,
+    measuredValue: `excluded=4/4 | coMoving=4/4 | X8_eligible=${x8EligibleCount}`,
+    detailFa: 'قواعد بی‌امتیاز (full_kv/first_k/last_k/streaming_llm) از X8 حذف می‌شوند و گروه هم‌حرکت (duo/fastgen/h2o/rdkv) برچسب شفافیت دارد.',
+    detailEn: 'Pure index rules carry hasScores=false and are excluded from X8; cumulative received-attention methods carry co-moving disclosure flags.',
+  });
+
+  // Run X9 continuation stability diagnostic once on baseModel
+  const x9Audit = runX9ContinuationStabilityAudit(probePrompt, baseModel, 4, 8);
+
   return {
     invariants,
     shapleyAudit: {
@@ -219,6 +464,13 @@ export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
       exaggerationRatio: shapleyAudit.exaggerationRatio,
       shapleySpearmanRho: shapleyAudit.shapleySpearmanRho,
     },
+    x2Diagnostic: {
+      spearmanGapCompact: x2Diag.spearmanGapCompact,
+      kendallGapCompact: x2Diag.kendallGapCompact,
+      jaccardTop20: x2Diag.jaccardTop20,
+      sumRatioCompactGap: x2Diag.sumRatioCompactGap,
+    },
+    x9Audit,
   };
 }
 
@@ -230,13 +482,23 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
   const tStart = performance.now();
   const sample = sampleOverride || BENCHMARK_DATASETS[1] || BENCHMARK_DATASETS[0];
 
-  const { invariants, shapleyAudit } = runImplementationSelfCheck(sample);
+  const { invariants, shapleyAudit, x2Diagnostic, x9Audit } = runImplementationSelfCheck(sample);
   const modelRows: RasbtModelBenchmarkRow[] = [];
 
   // Accumulate per-method statistics across all 16 Rasbt models
   const methodStats = new Map<
     string,
-    { rhoSum: number; jaccSum: number; recSum: number; klSum: number; nllSum: number; count: number; inverted: number }
+    {
+      rhoSum: number;
+      jaccSum: number;
+      recSum: number;
+      klSum: number;
+      nllSum: number;
+      count: number;
+      inverted: number;
+      hasScores: boolean;
+      isCoMovingAttentionGroup: boolean;
+    }
   >();
 
   for (const model of DEFAULT_HF_MODELS) {
@@ -256,16 +518,35 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
     const evictRemoveRho = computeSpearmanRankCorrelation(evSlice, rmSlice);
     const evictRemoveTau = computeKendallTau(evSlice, rmSlice);
 
+    // oracle_keep_damage (anghezi 7b8008ea remove-only protocol)
+    const rmAllScores = evictRun.scoresByMethod['idea6_oracle_remove'];
+    const nToks = rmAllScores.length;
+    const budgetToks = Math.max(5, Math.round(0.2 * nToks));
+    const oracleKeepSet = new Set<number>();
+    for (let sIdx = 0; sIdx < Math.min(4, nToks); sIdx++) oracleKeepSet.add(sIdx);
+    rmAllScores
+      .map((v, idx) => ({ v, idx }))
+      .slice(4)
+      .sort((a, b) => b.v - a.v)
+      .slice(0, Math.max(1, budgetToks - 4))
+      .forEach((x) => oracleKeepSet.add(x.idx));
+    const oracleKeepEval = evaluateKeepSetRemoveOnly(sample, oracleKeepSet, model, 4, 8);
+
     const comparableMethods = evictRun.liveMethodEvaluations.filter(
       (m) => m.methodId !== 'full_kv' && !m.methodId.startsWith('idea6')
     );
-    const sortedByRho = [...comparableMethods].sort((a, b) => b.spearmanRho - a.spearmanRho);
-    const invertedCount = comparableMethods.filter((m) => m.spearmanRho < -0.15).length;
+    // Strict anghezi 7b8008ea rule: exclude `hasScores === false` policies from X8 criterion validity
+    const x8ScoredMethods = comparableMethods.filter((m) => m.hasScores !== false);
+    const x8ExcludedCount = comparableMethods.length - x8ScoredMethods.length;
+    const sortedByRho = [...x8ScoredMethods].sort((a, b) => b.spearmanRho - a.spearmanRho);
+    const invertedCount = x8ScoredMethods.filter((m) => m.spearmanRho < -0.15).length;
 
-    // X8 criterion: Kendall tau between method ΔNLL and (1 - EvidenceRecall) error
-    const nllArr = comparableMethods.map((m) => m.deltaNll);
-    const recErrArr = comparableMethods.map((m) => 1 - m.evidenceRecall);
+    // X8 criterion: Kendall tau & Spearman rho strictly on scored methods
+    const nllArr = x8ScoredMethods.map((m) => m.deltaNll);
+    const recErrArr = x8ScoredMethods.map((m) => 1 - m.evidenceRecall);
+    const rhoArr = x8ScoredMethods.map((m) => m.spearmanRho);
     const x8Tau = computeKendallTau(nllArr, recErrArr);
+    const x8RhoVsDamage = computeSpearmanRankCorrelation(rhoArr, nllArr);
 
     for (const ev of evictRun.liveMethodEvaluations) {
       const prev = methodStats.get(ev.methodId) || {
@@ -276,6 +557,8 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
         nllSum: 0,
         count: 0,
         inverted: 0,
+        hasScores: ev.hasScores !== false,
+        isCoMovingAttentionGroup: Boolean(ev.isCoMovingAttentionGroup),
       };
       prev.rhoSum += ev.spearmanRho;
       prev.jaccSum += ev.jaccard;
@@ -283,7 +566,7 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
       prev.klSum += ev.futureKl;
       prev.nllSum += ev.deltaNll;
       prev.count += 1;
-      if (!ev.methodId.startsWith('idea6') && ev.methodId !== 'full_kv' && ev.spearmanRho < -0.15) {
+      if (!ev.methodId.startsWith('idea6') && ev.methodId !== 'full_kv' && ev.hasScores !== false && ev.spearmanRho < -0.15) {
         prev.inverted += 1;
       }
       methodStats.set(ev.methodId, prev);
@@ -319,6 +602,11 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
       oracleRecall: Number(evictRun.simulation.evidenceRecall.toFixed(3)),
       invertedCount,
       x8TauNllVsRecallErr: Number(x8Tau.toFixed(3)),
+      x8RhoVsDamage: Number(x8RhoVsDamage.toFixed(3)),
+      x8ScoredCount: x8ScoredMethods.length,
+      x8ExcludedCount,
+      oracleKeepDeltaNll: oracleKeepEval.deltaNllRemove,
+      oracleKeepKlRemove: oracleKeepEval.klRemoveMean,
       runtimeMs: Math.max(1, Math.round(performance.now() - tModel)),
     });
   }
@@ -332,6 +620,8 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
       meanFutureKl: Number((st.klSum / st.count).toFixed(4)),
       meanDeltaNll: Number((st.nllSum / st.count).toFixed(4)),
       invertedModelsCount: st.inverted,
+      hasScores: st.hasScores,
+      isCoMovingAttentionGroup: st.isCoMovingAttentionGroup,
     }))
     .sort((a, b) => b.meanSpearmanRho - a.meanSpearmanRho);
 
@@ -342,6 +632,8 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
     invariantsTotal: invariants.length,
     invariants,
     shapleyAudit,
+    x2Diagnostic,
+    x9Audit,
     modelRows,
     globalLeaderboard,
   };
@@ -351,8 +643,9 @@ export function formatFinalReportAsMarkdown(report: FinalVerificationReport): st
   const lines: string[] = [
     '# Future-KL × Rasbt Multi-Architecture Verification & Benchmark Report',
     `Generated: ${report.timestampIso} | Total Execution: ${report.totalRuntimeMs} ms | Self-Check: ${report.invariantsPassed}/${report.invariantsTotal} Passed`,
+    `Aligned with anghezi commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (fk_scratch remove-only best practices)`,
     '',
-    '## 1. Implementation Mathematical Self-Check (Rules 1–7, F3-v2, E3-29)',
+    '## 1. Implementation Mathematical Self-Check (Rules 1–7, F3-v2, E3-29, fk_scratch X2/X8/oracle_keep)',
     '| Invariant | Rule Ref | Status | Measured |',
     '|---|---|---|---|',
     ...report.invariants.map(
@@ -360,22 +653,37 @@ export function formatFinalReportAsMarkdown(report: FinalVerificationReport): st
     ),
     '',
     `Monte Carlo Shapley Probe: V(rec)/sum(LOO) = ${report.shapleyAudit.exaggerationRatio}, Shapley rho = ${report.shapleyAudit.shapleySpearmanRho}`,
+    ...(report.x2Diagnostic
+      ? [
+          `X2 (remove_gap vs remove_compact): rho = ${report.x2Diagnostic.spearmanGapCompact}, Jaccard@20 = ${report.x2Diagnostic.jaccardTop20}, sum_ratio = ${report.x2Diagnostic.sumRatioCompactGap}`,
+        ]
+      : []),
+    ...(report.x9Audit
+      ? [
+          `X9 Continuation Stability: greedy↔sampled rho = ${report.x9Audit.spearmanGreedySampled}, greedy↔gold rho = ${report.x9Audit.spearmanGreedyGold}, Jaccard@20 = ${report.x9Audit.jaccardTop20GreedySampled}`,
+        ]
+      : []),
     '',
     '## 2. All 16 Rasbt Models Cross-Architecture Benchmark (`ch04/03..10`, `ch05/11..18`, `chC/chD`)',
-    '| Rasbt Model | Kernel | Verdict v2 | evict↔remove ρ | X2 R²_pos→joint | Parity max|Δ| | Top-1 Method (ρ) | Inverted |',
-    '|---|---|---|---|---|---|---|---|',
+    '| Rasbt Model | Kernel | Verdict v2 | evict↔remove ρ | X2 R²_pos→joint | oracle_keep ΔNLL | X8 ρ (scored) | Parity max|Δ| | Top-1 Method (ρ) | Inverted |',
+    '|---|---|---|---|---|---|---|---|---|---|',
     ...report.modelRows.map(
       (r) =>
-        `| ${r.model.id} | ${r.model.attentionType} | ${r.verdictLabel} | ${r.evictRemoveRho} | ${r.x2R2Pos}→${r.x2R2Joint} | ${r.useCacheParityDiff.toExponential(1)} | ${r.top1Method} (${r.top1Rho}) | ${r.invertedCount}/25 |`
+        `| ${r.model.id} | ${r.model.attentionType} | ${r.verdictLabel} | ${r.evictRemoveRho} | ${r.x2R2Pos}→${r.x2R2Joint} | ${r.oracleKeepDeltaNll?.toFixed(4) ?? '—'} | ${r.x8RhoVsDamage?.toFixed(3) ?? '—'} (${r.x8ScoredCount ?? '—'}) | ${r.useCacheParityDiff.toExponential(1)} | ${r.top1Method} (${r.top1Rho}) | ${r.invertedCount}/${r.x8ScoredCount ?? 25} |`
     ),
     '',
     '## 3. Global 25-Method Mean Leaderboard Across All 16 Rasbt Architectures',
-    '| Rank | Method | Mean Spearman ρ | Mean Jaccard | Evidence Recall | Mean Live ΔNLL | Inverted Models |',
-    '|---|---|---|---|---|---|---|',
-    ...report.globalLeaderboard.map(
-      (row, idx) =>
-        `| ${idx + 1} | ${row.methodId} | ${row.meanSpearmanRho} | ${row.meanJaccard} | ${row.meanEvidenceRecall} | ${row.meanDeltaNll} | ${row.invertedModelsCount}/${report.modelRows.length} |`
-    ),
+    '| Rank | Method | Flags | Mean Spearman ρ | Mean Jaccard | Evidence Recall | Mean Live ΔNLL | Inverted Models |',
+    '|---|---|---|---|---|---|---|---|',
+    ...report.globalLeaderboard.map((row, idx) => {
+      const flags = [
+        row.hasScores === false ? 'no-score (excl X8)' : null,
+        row.isCoMovingAttentionGroup ? 'co-moving attn' : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `| ${idx + 1} | ${row.methodId} | ${flags || '—'} | ${row.meanSpearmanRho} | ${row.meanJaccard} | ${row.meanEvidenceRecall} | ${row.meanDeltaNll} | ${row.invertedModelsCount}/${report.modelRows.length} |`;
+    }),
   ];
   return lines.join('\n');
 }

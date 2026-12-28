@@ -12,7 +12,9 @@ import {
   Copy,
   Check,
   FlaskConical,
-  Trophy
+  Trophy,
+  GitCommitHorizontal,
+  Info
 } from 'lucide-react';
 import { FINDINGS_REGISTRY } from '../data/benchmarkSuite';
 import { DEFAULT_HF_MODELS } from '../data/hfModels';
@@ -24,6 +26,7 @@ import {
   LiveExperimentExecution
 } from '../utils/experimentBatteryEngine';
 import {
+  ANGHEZI_FK_SCRATCH_REFERENCE,
   FinalVerificationReport,
   formatFinalReportAsMarkdown,
   runAllRasbtModelsBenchmarkReport,
@@ -46,6 +49,8 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
   const [selfCheckState, setSelfCheckState] = useState<{
     invariants: SelfCheckInvariant[];
     shapleyAudit: FinalVerificationReport['shapleyAudit'];
+    x2Diagnostic?: FinalVerificationReport['x2Diagnostic'];
+    x9Audit?: FinalVerificationReport['x9Audit'];
   } | null>(null);
   const [finalReport, setFinalReport] = useState<FinalVerificationReport | null>(null);
   const [isRunningFull, setIsRunningFull] = useState<boolean>(false);
@@ -74,7 +79,12 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
     setIsRunningFull(true);
     setTimeout(() => {
       const report = runAllRasbtModelsBenchmarkReport(selectedPrompt);
-      setSelfCheckState({ invariants: report.invariants, shapleyAudit: report.shapleyAudit });
+      setSelfCheckState({
+        invariants: report.invariants,
+        shapleyAudit: report.shapleyAudit,
+        x2Diagnostic: report.x2Diagnostic,
+        x9Audit: report.x9Audit,
+      });
       setFinalReport(report);
       setIsRunningFull(false);
     }, 15);
@@ -258,6 +268,28 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
           ))}
         </div>
 
+        {/* Live X2 / X9 Diagnostic Strip from anghezi fk_scratch */}
+        {selfCheckState?.x2Diagnostic && selfCheckState?.x9Audit && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.07] text-[11px] font-mono tabular-nums">
+            <div className="console-subpanel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[#8B949E] font-sans">
+                {isFa ? 'X2 زنده (remove_gap ↔ remove_compact):' : 'Live X2 (remove_gap ↔ remove_compact):'}
+              </span>
+              <span className="text-cyan-300">
+                ρ={selfCheckState.x2Diagnostic.spearmanGapCompact.toFixed(3)} · J@20={selfCheckState.x2Diagnostic.jaccardTop20.toFixed(3)} · sum={selfCheckState.x2Diagnostic.sumRatioCompactGap.toFixed(3)}
+              </span>
+            </div>
+            <div className="console-subpanel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[#8B949E] font-sans">
+                {isFa ? 'X9 زنده (پایداری continuation):' : 'Live X9 (continuation stability):'}
+              </span>
+              <span className="text-indigo-300">
+                g↔s ρ={selfCheckState.x9Audit.spearmanGreedySampled.toFixed(3)} · g↔gold ρ={selfCheckState.x9Audit.spearmanGreedyGold.toFixed(3)}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Rules 1-7 Compliance Strip */}
         <div className="pt-2 border-t border-white/[0.07]">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
@@ -267,6 +299,105 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
                 <span className="truncate">{r}</span>
               </div>
             ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Reference Panel: anghezi commit 7b8008ea (fk_scratch real-weight HF verification) */}
+      <div className="console-panel p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <GitCommitHorizontal className="w-4 h-4 text-cyan-400" />
+              <span>
+                {isFa
+                  ? 'مرجع تأییدشدهٔ وزن واقعی (anghezi · fk_scratch · پروتکل remove_gap)'
+                  : 'Imported Real-Weight HF Reference (anghezi · fk_scratch · remove_gap)'}
+              </span>
+            </h2>
+            <p className="text-[11px] text-[#8B949E]">
+              {isFa
+                ? `برگرفته از commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (${ANGHEZI_FK_SCRATCH_REFERENCE.commitDate}) — جدا از اجرای زنده مرورگر`
+                : `Imported from commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (${ANGHEZI_FK_SCRATCH_REFERENCE.commitDate}) — distinct from live browser runs`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+            <span className="px-2 py-1 rounded bg-emerald-500/15 text-emerald-300">
+              {isFa ? 'Parity: max|Δ|=0.0' : 'Parity: max|Δ|=0.0'}
+            </span>
+            <span className="px-2 py-1 rounded bg-cyan-500/15 text-cyan-300">
+              {isFa ? 'Cross-check ρ=1.000' : 'Cross-check ρ=1.000'}
+            </span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-right rtl:text-right ltr:text-left border-collapse">
+            <thead>
+              <tr className="border-b border-white/[0.08] text-[#8B949E] text-[11px] font-mono">
+                <th className="py-2 px-2">{isFa ? 'مدل (n / N̄)' : 'Model (n / N̄)'}</th>
+                <th className="py-2 px-2">F3 (top / rand / bot)</th>
+                <th className="py-2 px-2">X1 (ρ / J@20)</th>
+                <th className="py-2 px-2">X2 gap↔compact</th>
+                <th className="py-2 px-2">X9 (g↔s / gold)</th>
+                <th className="py-2 px-2">X8 ρ (neg%)</th>
+                <th className="py-2 px-2">oracle_keep ΔNLL</th>
+                <th className="py-2 px-2">{isFa ? 'روش برتر' : 'Top-1 Scored'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05] font-mono text-[11px] tabular-nums">
+              {ANGHEZI_FK_SCRATCH_REFERENCE.models.map((ref) => (
+                <tr key={ref.modelId} className="hover:bg-white/[0.02]">
+                  <td className="py-2 px-2 font-sans">
+                    <div className="font-semibold text-white">{ref.modelId}</div>
+                    <div className="text-[10px] font-mono text-[#6E7681]">
+                      n={ref.nPrompts} · N̄={ref.meanPromptTokens}
+                    </div>
+                  </td>
+                  <td className="py-2 px-2">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/15 text-emerald-300 mr-1.5 rtl:ml-1.5">
+                      {ref.f3Verdict}
+                    </span>
+                    <span className="text-[#E6EDF3]">
+                      {ref.meanTop.toFixed(2)} / {ref.meanRandom.toFixed(2)} / {ref.meanBottom.toFixed(2)}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 text-cyan-300">
+                    {ref.x1RhoBatchAlt.toFixed(3)} / {ref.x1JaccardTop20.toFixed(3)}
+                  </td>
+                  <td className="py-2 px-2 text-[#E6EDF3]">
+                    {ref.x2RhoGapCompact.toFixed(3)} ({ref.x2JaccardTop20.toFixed(2)})
+                  </td>
+                  <td className="py-2 px-2 text-indigo-300">
+                    {ref.x9GreedySampledRho.toFixed(3)} / {ref.x9GreedyGoldRho.toFixed(3)}
+                  </td>
+                  <td className="py-2 px-2">
+                    <span className={ref.x8RhoVsDamage < 0 ? 'text-amber-300' : 'text-[#E6EDF3]'}>
+                      {ref.x8RhoVsDamage.toFixed(3)} ({Math.round(ref.x8FracNegative * 100)}%)
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 text-emerald-300">{ref.oracleKeepDeltaNll.toFixed(4)}</td>
+                  <td className="py-2 px-2">
+                    <div className="text-white">{ref.top1Method} ({ref.top1Rho.toFixed(3)})</div>
+                    <div className="text-[10px] text-[#6E7681]">
+                      ΔNLL={ref.top1DeltaNllRemove.toFixed(2)}{ref.topNotes ? ` · ${ref.topNotes}` : ''}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="console-subpanel p-3 flex items-start gap-2 text-[11px] text-[#8B949E] leading-relaxed">
+          <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <span className="text-[#E6EDF3] font-medium">
+              {isFa ? 'شفاف‌سازی گروه هم‌حرکت attention: ' : 'Co-moving received-attention disclosure: '}
+            </span>
+            {isFa
+              ? 'روش‌های duo_attention، fastgen، h2o و rdkv در fk_scratch روی تابع امتیاز تجمعی یکسانی حساب می‌شوند؛ بنابراین Spearman ρ آن‌ها روی هر مدل دقیقاً برابر است (Qwen3-0.6B: 0.1495، Qwen3-1.7B: 0.1864، Gemma3-270m: 0.0438، Gemma3-1b-pt: 0.0746) و تفاوتشان تنها در تخصیص keep-set (Jaccard و ΔNLL_remove) است. همچنین قواعد بی‌امتیاز (full_kv، first_k، last_k، streaming_llm) از محاسبهٔ X8 حذف می‌شوند.'
+              : ANGHEZI_FK_SCRATCH_REFERENCE.coMovingDisclosure}
           </div>
         </div>
       </div>
@@ -317,6 +448,8 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
                   <th className="py-2 px-2">Verdict v2</th>
                   <th className="py-2 px-2">evict↔remove ρ</th>
                   <th className="py-2 px-2">X2 R² pos→joint</th>
+                  <th className="py-2 px-2">oracle_keep ΔNLL</th>
+                  <th className="py-2 px-2">X8 ρ</th>
                   <th className="py-2 px-2">Parity Δ</th>
                   <th className="py-2 px-2">{isFa ? 'روش برتر (ρ)' : 'Top-1 Method (ρ)'}</th>
                   <th className="py-2 px-2">H2O / Stream / Last-K</th>
@@ -348,6 +481,14 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
                     <td className="py-2 px-2 text-[#E6EDF3]">
                       {r.x2R2Pos.toFixed(2)} → <span className="text-amber-300">{r.x2R2Joint.toFixed(2)}</span>
                     </td>
+                    <td className="py-2 px-2 text-emerald-300">
+                      {r.oracleKeepDeltaNll !== undefined ? r.oracleKeepDeltaNll.toFixed(4) : '—'}
+                    </td>
+                    <td className="py-2 px-2">
+                      <span className={(r.x8RhoVsDamage ?? 0) < 0 ? 'text-amber-300' : 'text-cyan-300'}>
+                        {r.x8RhoVsDamage !== undefined ? r.x8RhoVsDamage.toFixed(3) : '—'}
+                      </span>
+                    </td>
                     <td className="py-2 px-2 text-emerald-400">
                       {r.useCacheParityDiff.toExponential(1)}
                     </td>
@@ -359,7 +500,7 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
                     </td>
                     <td className="py-2 px-2">
                       <span className={r.invertedCount === 0 ? 'text-emerald-400' : 'text-amber-300'}>
-                        {r.invertedCount}/25
+                        {r.invertedCount}/{r.x8ScoredCount ?? 25}
                       </span>
                     </td>
                   </tr>
@@ -370,22 +511,43 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
 
           {/* Global 25-Method Mean Leaderboard across all 16 Rasbt Models */}
           <div className="space-y-2.5 pt-2 border-t border-white/[0.07]">
-            <h3 className="text-xs font-semibold text-white">
-              {isFa
-                ? 'رتبه‌بندی میانگین روش‌های KV Cache روی کل ۱۶ مدل Rasbt (محاسبه زنده)'
-                : 'Global Mean KV Method Leaderboard Across All 16 Rasbt Models'}
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-white">
+                {isFa
+                  ? 'رتبه‌بندی میانگین روش‌های KV Cache روی کل ۱۶ مدل Rasbt (محاسبه زنده)'
+                  : 'Global Mean KV Method Leaderboard Across All 16 Rasbt Models'}
+              </h3>
+              <span className="text-[10px] font-mono text-[#8B949E]">
+                {isFa
+                  ? 'no-score: خارج از X8 · co-moving: گروه توجه تجمعی مشترک'
+                  : 'no-score: excluded from X8 · co-moving: shared received-attention group'}
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               {finalReport.globalLeaderboard.slice(0, 12).map((row, idx) => (
                 <div key={row.methodId} className="console-subpanel p-3 flex flex-col justify-between gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-bold text-white">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono text-xs font-bold text-white truncate">
                       #{idx + 1} {row.methodId}
                     </span>
-                    <span className="text-[10px] font-mono text-cyan-300 tabular-nums">
+                    <span className="text-[10px] font-mono text-cyan-300 tabular-nums shrink-0">
                       ρ={row.meanSpearmanRho.toFixed(3)}
                     </span>
                   </div>
+                  {(row.hasScores === false || row.isCoMovingAttentionGroup) && (
+                    <div className="flex flex-wrap gap-1 text-[9px] font-mono">
+                      {row.hasScores === false && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[#8B949E]">
+                          no-score (excl X8)
+                        </span>
+                      )}
+                      {row.isCoMovingAttentionGroup && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                          co-moving attn
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-[10px] font-mono text-[#8B949E] tabular-nums">
                     <span>Jaccard {row.meanJaccard.toFixed(3)}</span>
                     <span>Recall {row.meanEvidenceRecall.toFixed(3)}</span>
