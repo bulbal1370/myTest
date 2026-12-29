@@ -27,6 +27,7 @@ import {
 } from '../utils/experimentBatteryEngine';
 import {
   ANGHEZI_FK_SCRATCH_REFERENCE,
+  FINAL_TODAY_PROTOCOL_V2_REFERENCE,
   FinalVerificationReport,
   formatFinalReportAsMarkdown,
   runAllRasbtModelsBenchmarkReport,
@@ -427,6 +428,66 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
               ? 'روش‌های duo_attention، fastgen، h2o و rdkv در fk_scratch روی تابع امتیاز تجمعی یکسانی حساب می‌شوند؛ بنابراین Spearman ρ آن‌ها روی هر مدل دقیقاً برابر است (Qwen3-0.6B: 0.1495، Qwen3-1.7B: 0.1864، Gemma3-270m: 0.0438، Gemma3-1b-pt: 0.0746) و تفاوتشان تنها در تخصیص keep-set (Jaccard و ΔNLL_remove) است. همچنین قواعد بی‌امتیاز (full_kv، first_k، last_k، streaming_llm) از محاسبهٔ X8 حذف می‌شوند.'
               : ANGHEZI_FK_SCRATCH_REFERENCE.coMovingDisclosure}
           </div>
+        </div>
+
+        {/* finalToday (f608d9d6) 6-Model Protocol-v2 Parity & Control Table */}
+        <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-white">
+              {isFa
+                ? `مرجع پروتکل نسخهٔ ۲ روی ۶ مدل محلی (finalToday · commit ${FINAL_TODAY_PROTOCOL_V2_REFERENCE.commitSha})`
+                : `Protocol-v2 6-Model Diagnostic Reference (finalToday · commit ${FINAL_TODAY_PROTOCOL_V2_REFERENCE.commitSha})`}
+            </div>
+            <span className="text-[10px] font-mono text-[#8B949E]">
+              {isFa
+                ? '۴۶ اجرای موفق (m=12 ثبت‌شده؛ پیش‌فرض فعلی m=100) · کنترل مسیر حذف'
+                : '46 runs (m=12 recorded; current default m=100) · pipeline check'}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-right rtl:text-right ltr:text-left border-collapse">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-[#8B949E] text-[11px] font-mono">
+                  <th className="py-2 px-2">{isFa ? 'مدل' : 'Model'}</th>
+                  <th className="py-2 px-2">{isFa ? 'اجرا (بازه N)' : 'Runs (N)'}</th>
+                  <th className="py-2 px-2">Σ m_eff</th>
+                  <th className="py-2 px-2">{isFa ? 'ماسک متمایز' : 'Masks'}</th>
+                  <th className="py-2 px-2">full_kv (KL / ΔNLL)</th>
+                  <th className="py-2 px-2">{isFa ? 'کم‌زیان‌ترین' : 'Lowest KL'}</th>
+                  <th className="py-2 px-2">{isFa ? 'تطابق use_cache' : 'Parity max|Δ|'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05] font-mono text-[11px] tabular-nums">
+                {FINAL_TODAY_PROTOCOL_V2_REFERENCE.models.map((row) => (
+                  <tr key={row.model} className="hover:bg-white/[0.02]">
+                    <td className="py-1.5 px-2 font-sans font-semibold text-white">{row.model}</td>
+                    <td className="py-1.5 px-2 text-[#E6EDF3]">{row.runs} ({row.promptRange})</td>
+                    <td className="py-1.5 px-2 text-cyan-300">{row.totalMeff}</td>
+                    <td className="py-1.5 px-2 text-[#8B949E]">{row.distinctMasks}</td>
+                    <td className="py-1.5 px-2 text-emerald-300">{row.maxFullKvKl} / {row.maxFullKvDeltaNll}</td>
+                    <td className="py-1.5 px-2 text-indigo-300">{row.lowestKlPolicy} ({row.lowestKlMean.toFixed(3)})</td>
+                    <td className="py-1.5 px-2">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] ${
+                          row.parityStatus === 'warning'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-emerald-500/15 text-emerald-300'
+                        }`}
+                      >
+                        {row.parityMaxAbsDiff} ({row.parityStatus})
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[10px] text-[#6E7681] leading-relaxed">
+            {isFa
+              ? 'این جدول فقط برای بررسی صحت مسیر حذف و کنترل عددی است، نه اثبات برتری علمی. در Gemma 4-E4B-IT تنها ۱ نمونهٔ کوتاه (طول ۲۶) اجرا شده و اختلاف عددی 1.133 همراه با توافق argmax=1 ثبت شده است.'
+              : FINAL_TODAY_PROTOCOL_V2_REFERENCE.caveat}
+          </p>
         </div>
       </div>
 

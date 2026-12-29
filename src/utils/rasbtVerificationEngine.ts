@@ -4,13 +4,17 @@ import { BENCHMARK_DATASETS } from '../data/datasets';
 import {
   computeGroupShapleyAudit,
   computeKendallTau,
+  computeRankMetricsSafe,
   computeSpearmanRankCorrelation,
   evaluateKeepSetRemoveOnly,
+  projectHeadsKeepMask,
+  protectedBudgetMask,
   runNeutralEmbeddingControlAudit,
   runUnifiedOptimizedKvSimulation,
   runX2RemoveGapVsCompactDiagnostic,
   runX5BudgetSensitivityStability,
   runX9ContinuationStabilityAudit,
+  topkMaskWithIndexTieBreak,
   verifyUseCacheParity,
 } from './optimizedKvCacheEngine';
 import {
@@ -152,6 +156,130 @@ export const ANGHEZI_FK_SCRATCH_REFERENCE = {
       topNotes: 'lukv=0.3835, quest=0.2985',
     },
   ] as AngheziReferenceModelRow[],
+};
+
+export interface FinalTodayModelRow {
+  model: string;
+  runs: number;
+  promptRange: string;
+  totalMeff: number;
+  meanTokenImp: number;
+  distinctMasks: string;
+  maxFullKvKl: string;
+  maxFullKvDeltaNll: string;
+  lowestKlPolicy: string;
+  lowestKlMean: number;
+  parityMaxAbsDiff: number;
+  parityMeanAbsDiff: number;
+  parityStatus: 'passed' | 'warning';
+}
+
+/**
+ * Exact real-weight protocol-v2 diagnostic summary imported from
+ * `drAliRahnema/finalToday` commit `f608d9d6` (`docs/results.md`).
+ * Recorded with `m=12` (current default `m=100`); diagnostic/pipeline verification only.
+ */
+export const FINAL_TODAY_PROTOCOL_V2_REFERENCE = {
+  repo: 'https://github.com/drAliRahnema/finalToday',
+  commitSha: 'f608d9d6',
+  commitDate: '2026-12-29',
+  codeFingerprint: '72a72c3b4cb0ae3b351ce10b605179c65cfb9bac4a06d165eb7acb7f4b1affeb',
+  recordedRunsNote:
+    '46 successful protocol-v2 runs (1,150 policy rows, 8 distinct prompts; m=12 recorded, current default m=100). Pipeline/control check only — not scientific superiority.',
+  caveat:
+    'Gemma 4-E4B-IT covers 1 short prompt (id 51, N=26; 3 longer prompts OOM) and shows parity warning max|Δ|=1.133 with argmax agreement=1.0.',
+  models: [
+    {
+      model: 'Qwen3-0.6B',
+      runs: 7,
+      promptRange: '24–384',
+      totalMeff: 84,
+      meanTokenImp: 0.955,
+      distinctMasks: '6–24',
+      maxFullKvKl: '2.5e-8',
+      maxFullKvDeltaNll: '1.5e-8',
+      lowestKlPolicy: 'h2o',
+      lowestKlMean: 1.135,
+      parityMaxAbsDiff: 0,
+      parityMeanAbsDiff: 0,
+      parityStatus: 'passed',
+    },
+    {
+      model: 'Qwen3-1.7B',
+      runs: 7,
+      promptRange: '24–384',
+      totalMeff: 84,
+      meanTokenImp: 1.021,
+      distinctMasks: '7–24',
+      maxFullKvKl: '1.3e-8',
+      maxFullKvDeltaNll: '3.0e-8',
+      lowestKlPolicy: 'sparq',
+      lowestKlMean: 1.349,
+      parityMaxAbsDiff: 0,
+      parityMeanAbsDiff: 0,
+      parityStatus: 'passed',
+    },
+    {
+      model: 'Qwen3.5-2B',
+      runs: 7,
+      promptRange: '28–384',
+      totalMeff: 78,
+      meanTokenImp: 1.197,
+      distinctMasks: '10–24',
+      maxFullKvKl: '2.0e-8',
+      maxFullKvDeltaNll: '6.0e-8',
+      lowestKlPolicy: 'kvpop',
+      lowestKlMean: 2.151,
+      parityMaxAbsDiff: 0.289,
+      parityMeanAbsDiff: 0.024,
+      parityStatus: 'passed',
+    },
+    {
+      model: 'Gemma 3-1B-PT',
+      runs: 7,
+      promptRange: '17–384',
+      totalMeff: 73,
+      meanTokenImp: 1.095,
+      distinctMasks: '1–24',
+      maxFullKvKl: '2.7e-8',
+      maxFullKvDeltaNll: '1.5e-8',
+      lowestKlPolicy: 'kvpop',
+      lowestKlMean: 1.604,
+      parityMaxAbsDiff: 0,
+      parityMeanAbsDiff: 0,
+      parityStatus: 'passed',
+    },
+    {
+      model: 'Gemma 3-270M',
+      runs: 7,
+      promptRange: '17–384',
+      totalMeff: 84,
+      meanTokenImp: 1.488,
+      distinctMasks: '1–24',
+      maxFullKvKl: '1.5e-8',
+      maxFullKvDeltaNll: '3.0e-8',
+      lowestKlPolicy: 'streaming_llm',
+      lowestKlMean: 1.794,
+      parityMaxAbsDiff: 0,
+      parityMeanAbsDiff: 0,
+      parityStatus: 'passed',
+    },
+    {
+      model: 'Gemma 4-E4B-IT',
+      runs: 1,
+      promptRange: '26',
+      totalMeff: 12,
+      meanTokenImp: 3.853,
+      distinctMasks: '10',
+      maxFullKvKl: '1.4e-8',
+      maxFullKvDeltaNll: '3.0e-8',
+      lowestKlPolicy: 'random',
+      lowestKlMean: 4.567,
+      parityMaxAbsDiff: 1.133,
+      parityMeanAbsDiff: 0.192,
+      parityStatus: 'warning',
+    },
+  ] as FinalTodayModelRow[],
 };
 
 export interface SelfCheckInvariant {
@@ -488,6 +616,53 @@ export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
     detailEn: 'Measures Spearman rank correlation of scored KV method ordering across 10%, 35%, and 50% keep budgets vs base 20%.',
   });
 
+  // 10. drAliRahnema/finalToday (f608d9d6) — deterministic base.py & defensive rank_metrics
+  const protMask = protectedBudgetMask(10, 5, 4, 4); // prefix=4 first, tail=min(5-4,4)=1 -> total 5
+  const protCount = protMask.filter(Boolean).length;
+  const topkMask = topkMaskWithIndexTieBreak([1, 5, 5, 5, 2], 2); // tie at 5 -> indices 1,2 deterministically
+  const projMask = projectHeadsKeepMask(
+    [
+      [false, false, true, false, false],
+      [false, true, false, false, false],
+    ],
+    [0.1, 0.2, 0.9, 0.8, 0.7],
+    [true, false, false, false, false],
+    3
+  ); // keep idx 0 (protected), 2 (union+high), 1 (union)
+  const constMetrics = computeRankMetricsSafe([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 0.2, 4);
+  const nanMetrics = computeRankMetricsSafe(
+    [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+    [0, 0, 0, 0, Number.NaN, 2, 3, 4, 5, 6, 7, 8],
+    0.2,
+    4
+  );
+  const baseDetOk =
+    protCount === 5 &&
+    protMask[0] &&
+    protMask[3] &&
+    protMask[9] &&
+    !protMask[8] &&
+    topkMask.filter(Boolean).length === 2 &&
+    topkMask[1] &&
+    topkMask[2] &&
+    projMask.filter(Boolean).length === 3 &&
+    projMask[0] &&
+    projMask[1] &&
+    projMask[2] &&
+    constMetrics.spearman === null &&
+    nanMetrics.spearman !== null &&
+    Number.isFinite(nanMetrics.spearman);
+  invariants.push({
+    id: 'FINAL_TODAY_BASE_DETERMINISM',
+    titleFa: 'قطعیت base.py (sink→recent، شکستن تساوی، گارد rank_metrics)',
+    titleEn: 'finalToday Deterministic base.py & Safe rank_metrics',
+    ruleRef: 'finalToday f608d9d6 (base.py & methods.py)',
+    passed: baseDetOk,
+    measuredValue: `prot=${protCount}/5 | topk=[1,2]:${topkMask[1] && topkMask[2]} | proj=[0,1,2]:${projMask[0] && projMask[1] && projMask[2]} | const→null:${constMetrics.spearman === null}`,
+    detailFa: 'رزرو پیشوند sink پیش از recent، شکستن قطعی تساوی با اندیس صعودی، اولویت protected→union→score و جایگزینی مقادیر غیرمتناهی با صفر در rank_metrics را راستی‌آزمایی می‌کند.',
+    detailEn: 'Verifies sink-before-recent budget capping, ascending-index tie-breaking, head-union projection priority, and NaN/constant-safe rank_metrics.',
+  });
+
   // Run X9 continuation stability & err.md §2.2 neutral mean-embedding control once on baseModel
   const x9Audit = runX9ContinuationStabilityAudit(probePrompt, baseModel, 4, 8);
   const neutralEmbControl = runNeutralEmbeddingControlAudit(probePrompt, baseModel, 4, 8);
@@ -683,9 +858,9 @@ export function formatFinalReportAsMarkdown(report: FinalVerificationReport): st
   const lines: string[] = [
     '# Future-KL × Rasbt Multi-Architecture Verification & Benchmark Report',
     `Generated: ${report.timestampIso} | Total Execution: ${report.totalRuntimeMs} ms | Self-Check: ${report.invariantsPassed}/${report.invariantsTotal} Passed`,
-    `Aligned with anghezi commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (fk_scratch remove-only best practices + err.md §2.2/§3.1)`,
+    `Aligned with anghezi commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (fk_scratch + err.md §2.2/§3.1) & finalToday commit ${FINAL_TODAY_PROTOCOL_V2_REFERENCE.commitSha} (protocol-v2 + base.py/methods.py)`,
     '',
-    '## 1. Implementation Mathematical Self-Check (Rules 1–7, F3-v2, E3-29, fk_scratch X2/X5/X8/oracle_keep)',
+    '## 1. Implementation Mathematical Self-Check (Rules 1–7, F3-v2, E3-29, fk_scratch X2/X5/X8/oracle_keep, finalToday base.py)',
     '| Invariant | Rule Ref | Status | Measured |',
     '|---|---|---|---|',
     ...report.invariants.map(
@@ -736,6 +911,15 @@ export function formatFinalReportAsMarkdown(report: FinalVerificationReport): st
         .join(', ');
       return `| ${idx + 1} | ${row.methodId} | ${flags || '—'} | ${row.meanSpearmanRho} | ${row.meanJaccard} | ${row.meanEvidenceRecall} | ${row.meanDeltaNll} | ${row.invertedModelsCount}/${report.modelRows.length} |`;
     }),
+    '',
+    `## 4. Imported Real-Weight Protocol-v2 Reference (drAliRahnema/finalToday · ${FINAL_TODAY_PROTOCOL_V2_REFERENCE.commitSha})`,
+    FINAL_TODAY_PROTOCOL_V2_REFERENCE.recordedRunsNote,
+    '| Model | Runs | N Range | m_eff Sum | Mean Imp | Distinct Masks | full_kv KL / ΔNLL | Parity max|Δ| | Status |',
+    '|---|---|---|---|---|---|---|---|---|',
+    ...FINAL_TODAY_PROTOCOL_V2_REFERENCE.models.map(
+      (m) =>
+        `| ${m.model} | ${m.runs} | ${m.promptRange} | ${m.totalMeff} | ${m.meanTokenImp} | ${m.distinctMasks} | ${m.maxFullKvKl} / ${m.maxFullKvDeltaNll} | ${m.parityMaxAbsDiff} | ${m.parityStatus} |`
+    ),
   ];
   return lines.join('\n');
 }

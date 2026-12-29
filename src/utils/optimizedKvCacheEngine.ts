@@ -1771,7 +1771,17 @@ export function runUnifiedOptimizedKvSimulation(
     const needed = Math.max(0, targetBudget - set.size);
     const candidates: number[] = [];
     for (let i = startIdx; i < N; i++) candidates.push(i);
-    candidates.sort((a, b) => scores[b] - scores[a]);
+    // Deterministic consensus tie-break matching finalToday/backend/app/engine/methods.py:
+    // lexsort((idx, -attn_receive[idx], -score[idx]))
+    candidates.sort((a, b) => {
+      const sa = Number.isFinite(scores[a]) ? scores[a] : -Infinity;
+      const sb = Number.isFinite(scores[b]) ? scores[b] : -Infinity;
+      if (sb !== sa) return sb - sa;
+      const aa = tokenFeatures[a]?.alphaSum ?? 0;
+      const ab = tokenFeatures[b]?.alphaSum ?? 0;
+      if (ab !== aa) return ab - aa;
+      return a - b;
+    });
     for (let idx = 0; idx < Math.min(needed, candidates.length); idx++) {
       set.add(candidates[idx]);
     }
@@ -1799,10 +1809,12 @@ export function runUnifiedOptimizedKvSimulation(
     0.6 * f.alphaSum + 0.4 * f.alphaMax + (i < N * 0.15 ? 0.15 : 0)
   );
   scoresByMethod['rdkv'] = tokenFeatures.map((f) => f.alphaSum * 0.95 + f.valueNorm * 0.05);
+  // FastGen (§6.15 fix per finalToday/docs/policies.md): received attention normalized by full N (not N-t)
   scoresByMethod['fastgen'] = rawTokens.map((tok, i) => {
     const f = tokenFeatures[i];
     const isSpecial = /^[,.;:!?()[\]{}"'`=+\-*/]$/.test(tok) ? 0.25 : 0;
-    return f.alphaSum * 0.72 + isSpecial + (f.distToEnd < 12 ? 0.4 : 0);
+    const recvNormByN = f.alphaSum / Math.max(1, N);
+    return recvNormByN * 0.72 + isSpecial + (f.distToEnd < 12 ? 0.4 : 0);
   });
 
   // SnapKV observation window
@@ -1857,8 +1869,9 @@ export function runUnifiedOptimizedKvSimulation(
     return earlySum / Math.max(1, (N - i) * simQHeads);
   });
   scoresByMethod['foresightkv'] = futureAttnNorm.slice();
+  // KVPop log-space decay matching finalToday/docs/policies.md: log(1e-8 + m_{t}) + (N - 1 - t) * log(0.99)
   scoresByMethod['kvpop'] = scoresByMethod['foresightkv'].map(
-    (s, i) => s * Math.exp(-tokenFeatures[i].distToEnd / Math.max(24, N * 0.85))
+    (s, i) => Math.log(1e-8 + Math.max(0, s)) + Math.max(0, tokenFeatures[i].distToEnd) * Math.log(0.99)
   );
   scoresByMethod['kvzip'] = tokenFeatures.map(
     (f) => f.valueNorm * (1 - 0.35 * f.keyRedundancy) + 0.25 * f.alphaMean
@@ -2911,3 +2924,148 @@ export function buildLayerBudgetProfilesFromModel(
   }
   return profiles;
 }
+
+/**
+ * Best practices synced from drAliRahnema/finalToday (commit f608d9d6):
+ *  - backend/app/engine/kv_methods/base.py::LayerContext.protected
+ *  - backend/app/engine/kv_methods/base.py::EvictionMethod._topk_mask
+ *  - backend/app/engine/kv_methods/base.py::EvictionMethod._project_heads
+ *  - backend/app/engine/methods.py::rank_metrics
+ */
+
+export function protectedBudgetMask(
+  seqLen: number,
+  budget: number,
+  sink: number,
+  recent: number = 0
+): boolean[] {
+  const n = Math.max(0, Math.floor(seqLen));
+  const capacity = Math.min(n, Math.max(0, Math.floor(budget)));
+  const prefix = Math.min(capacity, Math.max(0, Math.floor(sink)));
+  const tail = Math.min(capacity - prefix, Math.max(0, Math.floor(recent)));
+  const mask = new Array<boolean>(n).fill(false);
+  for (let i = 0; i < Math.min(prefix, n); i++) mask[i] = true;
+  if (tail > 0) {
+    for (let i = Math.max(0, n - tail); i < n; i++) mask[i] = true;
+  }
+  return mask;
+}
+
+export function topkMaskWithIndexTieBreak(scores: number[], k: number): boolean[] {
+  const n = scores.length;
+  const clampedK = Math.min(Math.max(0, Math.floor(k)), n);
+  const mask = new Array<boolean>(n).fill(false);
+  if (clampedK <= 0) return mask;
+  if (clampedK === n) {
+    mask.fill(true);
+    return mask;
+  }
+  const clean = scores.map((v) => (Number.isFinite(v) ? v : 0));
+  const sortedVals = [...clean].sort((a, b) => a - b);
+  const cutoff = sortedVals[n - clampedK];
+  let kept = 0;
+  for (let i = 0; i < n; i++) {
+    if (clean[i] > cutoff) {
+      mask[i] = true;
+      kept++;
+    }
+  }
+  if (kept < clampedK) {
+    for (let i = 0; i < n && kept < clampedK; i++) {
+      if (clean[i] === cutoff) {
+        mask[i] = true;
+        kept++;
+      }
+    }
+  }
+  return mask;
+}
+
+export function projectHeadsKeepMask(
+  perHeadKeepMasks: boolean[][],
+  scores: number[],
+  protectedMask: boolean[],
+  capacity: number
+): boolean[] {
+  const n = scores.length;
+  const cap = Math.min(n, Math.max(0, Math.floor(capacity)));
+  const inAnyHead = new Array<boolean>(n).fill(false);
+  for (let h = 0; h < perHeadKeepMasks.length; h++) {
+    const row = perHeadKeepMasks[h];
+    for (let i = 0; i < Math.min(n, row.length); i++) {
+      if (row[i]) inAnyHead[i] = true;
+    }
+  }
+  // Exact priority from finalToday/base.py::_project_heads:
+  // protected -> union across heads -> descending score -> ascending index
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
+    const pa = protectedMask[a] ? 0 : 1;
+    const pb = protectedMask[b] ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const ua = inAnyHead[a] ? 0 : 1;
+    const ub = inAnyHead[b] ? 0 : 1;
+    if (ua !== ub) return ua - ub;
+    const sa = Number.isFinite(scores[a]) ? scores[a] : 0;
+    const sb = Number.isFinite(scores[b]) ? scores[b] : 0;
+    if (sb !== sa) return sb - sa;
+    return a - b;
+  });
+  const keep = new Array<boolean>(n).fill(false);
+  for (let j = 0; j < cap; j++) keep[order[j]] = true;
+  return keep;
+}
+
+export function computeRankMetricsSafe(
+  y: number[],
+  s: number[],
+  frac: number,
+  sink: number = 4
+): { spearman: number | null; kendall: number | null; recallAtK: number | null } {
+  if (y.length !== s.length) {
+    throw new Error('importance and policy scores must have the same length');
+  }
+  const safeSink = Math.max(0, Math.floor(sink));
+  const yy: number[] = [];
+  const ss: number[] = [];
+  for (let i = safeSink; i < y.length; i++) {
+    yy.push(Number.isFinite(y[i]) ? y[i] : 0);
+    ss.push(Number.isFinite(s[i]) ? s[i] : 0);
+  }
+  if (yy.length <= 6) {
+    return { spearman: null, kendall: null, recallAtK: null };
+  }
+  const meanY = yy.reduce((a, b) => a + b, 0) / yy.length;
+  const meanS = ss.reduce((a, b) => a + b, 0) / ss.length;
+  const varY = yy.reduce((acc, v) => acc + (v - meanY) ** 2, 0);
+  const varS = ss.reduce((acc, v) => acc + (v - meanS) ** 2, 0);
+  if (varY <= 1e-18 || varS <= 1e-18) {
+    return { spearman: null, kendall: null, recallAtK: null };
+  }
+  const rho = computeSpearmanRankCorrelation(yy, ss);
+  const tau = computeKendallTau(yy, ss);
+  const k = Math.min(Math.max(1, Math.round(frac * y.length)), Math.max(y.length - safeSink, 1));
+  const topY = new Set(
+    yy
+      .map((v, i) => ({ v, i }))
+      .sort((a, b) => b.v - a.v || a.i - b.i)
+      .slice(0, k)
+      .map((x) => x.i)
+  );
+  const topS = new Set(
+    ss
+      .map((v, i) => ({ v, i }))
+      .sort((a, b) => b.v - a.v || a.i - b.i)
+      .slice(0, k)
+      .map((x) => x.i)
+  );
+  let overlap = 0;
+  topY.forEach((idx) => {
+    if (topS.has(idx)) overlap++;
+  });
+  return {
+    spearman: Number.isFinite(rho) ? rho : null,
+    kendall: Number.isFinite(tau) ? tau : null,
+    recallAtK: overlap / Math.max(1, k),
+  };
+}
+

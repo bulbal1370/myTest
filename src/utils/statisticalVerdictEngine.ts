@@ -547,7 +547,7 @@ export function buildConfigFingerprint(params: {
 }): ConfigFingerprint {
   const seed = params.seed ?? 7;
   const dtype = params.model.attentionType === 'Hybrid_DeltaNet' ? 'bf16' : 'fp16';
-  const engineVersion = 'v4.5-rasbt-fk_scratch-7b8008ea';
+  const engineVersion = 'v4.6-rasbt-finalToday-f608d9d6';
   const shortModel = params.model.id.split('/').pop() || params.model.name;
   const compactString = `${shortModel} | ${params.semantics} | ${params.klDirection} | sink=${params.sink} | m=${params.m} (eff=${params.mEff}) | budget=${params.budgetPercent}% | ${dtype} | seed=${seed}`;
   return {
@@ -636,3 +636,49 @@ export function analyzeNativePerLayerMask(params: {
     consensusDivergenceCount,
   };
 }
+
+/**
+ * Paired comparison of policy damage vs random baseline across items,
+ * mirroring drAliRahnema/finalToday/backend/summarize_results.py (kl_vs_random / nll_vs_random).
+ * Positive diffMean indicates the policy has lower damage than random.
+ */
+export interface PolicyVsRandomResult {
+  n: number;
+  diffMean: number;
+  ci: BootstrapCIResult;
+  pValueOneSided: number;
+}
+
+export function comparePolicyVsRandom(
+  policyDamages: number[],
+  randomDamages: number[],
+  seed: number = 42,
+  bootstrapResamples: number = 1000
+): PolicyVsRandomResult {
+  const nPairs = Math.min(policyDamages.length, randomDamages.length);
+  const diffs: number[] = [];
+  for (let i = 0; i < nPairs; i++) {
+    const p = policyDamages[i];
+    const r = randomDamages[i];
+    if (Number.isFinite(p) && Number.isFinite(r)) {
+      diffs.push(r - p);
+    }
+  }
+  if (diffs.length === 0) {
+    return {
+      n: 0,
+      diffMean: 0,
+      ci: { mean: 0, lo: 0, hi: 0, n: 0 },
+      pValueOneSided: 1.0,
+    };
+  }
+  const zeros = new Array<number>(diffs.length).fill(0);
+  const diffMean = diffs.reduce((s, v) => s + v, 0) / diffs.length;
+  return {
+    n: diffs.length,
+    diffMean: Number(diffMean.toFixed(6)),
+    ci: computeBootstrapCI(diffs, bootstrapResamples, seed),
+    pValueOneSided: pairedWilcoxonGreater(diffs, zeros),
+  };
+}
+
