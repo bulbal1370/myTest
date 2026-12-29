@@ -51,6 +51,8 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
     shapleyAudit: FinalVerificationReport['shapleyAudit'];
     x2Diagnostic?: FinalVerificationReport['x2Diagnostic'];
     x9Audit?: FinalVerificationReport['x9Audit'];
+    x5Stability?: FinalVerificationReport['x5Stability'];
+    neutralEmbControl?: FinalVerificationReport['neutralEmbControl'];
   } | null>(null);
   const [finalReport, setFinalReport] = useState<FinalVerificationReport | null>(null);
   const [isRunningFull, setIsRunningFull] = useState<boolean>(false);
@@ -84,6 +86,8 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
         shapleyAudit: report.shapleyAudit,
         x2Diagnostic: report.x2Diagnostic,
         x9Audit: report.x9Audit,
+        x5Stability: report.x5Stability,
+        neutralEmbControl: report.neutralEmbControl,
       });
       setFinalReport(report);
       setIsRunningFull(false);
@@ -268,7 +272,7 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
           ))}
         </div>
 
-        {/* Live X2 / X9 Diagnostic Strip from anghezi fk_scratch */}
+        {/* Live X2 / X9 / X5 / Neutral Mean-Embedding Control Strip (anghezi fk_scratch & err.md §2.2) */}
         {selfCheckState?.x2Diagnostic && selfCheckState?.x9Audit && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.07] text-[11px] font-mono tabular-nums">
             <div className="console-subpanel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -287,6 +291,30 @@ export const FindingsTab: React.FC<FindingsTabProps> = ({ lang }) => {
                 g↔s ρ={selfCheckState.x9Audit.spearmanGreedySampled.toFixed(3)} · g↔gold ρ={selfCheckState.x9Audit.spearmanGreedyGold.toFixed(3)}
               </span>
             </div>
+            {selfCheckState.x5Stability && (
+              <div className="console-subpanel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[#8B949E] font-sans">
+                  {isFa ? 'X5 زنده (پایداری ترتیب در بودجه‌ها):' : 'Live X5 (budget-fraction order stability):'}
+                </span>
+                <span className="text-emerald-300">
+                  mean ρ={selfCheckState.x5Stability.meanOrderStabilityRho.toFixed(3)} ·{' '}
+                  {selfCheckState.x5Stability.byFraction
+                    .filter((x) => x.budgetPercent !== selfCheckState.x5Stability?.baseFraction)
+                    .map((x) => `${x.budgetPercent}%:${x.spearmanOrderVsBase.toFixed(2)}`)
+                    .join(' ')}
+                </span>
+              </div>
+            )}
+            {selfCheckState.neutralEmbControl && (
+              <div className="console-subpanel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[#8B949E] font-sans">
+                  {isFa ? 'کنترل خنثی mean_embedding (err.md §2.2):' : 'Neutral mean_emb control (err.md §2.2):'}
+                </span>
+                <span className="text-amber-300">
+                  ρ={selfCheckState.neutralEmbControl.spearmanRemoveVsMeanEmb.toFixed(3)} · sum={selfCheckState.neutralEmbControl.sumRatioMeanToRemove.toFixed(3)}
+                </span>
+              </div>
+            )}
           </div>
         )}
 

@@ -6,8 +6,10 @@ import {
   computeKendallTau,
   computeSpearmanRankCorrelation,
   evaluateKeepSetRemoveOnly,
+  runNeutralEmbeddingControlAudit,
   runUnifiedOptimizedKvSimulation,
   runX2RemoveGapVsCompactDiagnostic,
+  runX5BudgetSensitivityStability,
   runX9ContinuationStabilityAudit,
   verifyUseCacheParity,
 } from './optimizedKvCacheEngine';
@@ -233,6 +235,20 @@ export interface FinalVerificationReport {
     spearmanGreedyGold: number;
     jaccardTop20GreedySampled: number;
   };
+  x5Stability?: {
+    baseFraction: number;
+    byFraction: {
+      budgetPercent: number;
+      spearmanOrderVsBase: number;
+      top3: string[];
+    }[];
+    meanOrderStabilityRho: number;
+  };
+  neutralEmbControl?: {
+    spearmanRemoveVsMeanEmb: number;
+    sumRatioMeanToRemove: number;
+    nonSinkCount: number;
+  };
   modelRows: RasbtModelBenchmarkRow[];
   globalLeaderboard: GlobalMethodLeaderboardRow[];
 }
@@ -244,12 +260,15 @@ export interface FinalVerificationReport {
  *  - F3-v2: strict Holm-corrected verdict_v2 ordering & edge rejection
  *  - Rules 1,2,4: KL >= 0, SINK=4, m_eff >= 4, non-trivial genuine remove vs evict separation
  *  - E3-29: Group Subset & Monte Carlo Shapley redundancy check
+ *  - fk_scratch X2, oracle_keep_damage, has_scores X8, X5 budget-fraction stability
  */
 export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
   invariants: SelfCheckInvariant[];
   shapleyAudit: FinalVerificationReport['shapleyAudit'];
   x2Diagnostic: NonNullable<FinalVerificationReport['x2Diagnostic']>;
   x9Audit: NonNullable<FinalVerificationReport['x9Audit']>;
+  x5Stability: NonNullable<FinalVerificationReport['x5Stability']>;
+  neutralEmbControl: NonNullable<FinalVerificationReport['neutralEmbControl']>;
 } {
   const probePrompt = sampleOverride || BENCHMARK_DATASETS[1] || BENCHMARK_DATASETS[0];
   const invariants: SelfCheckInvariant[] = [];
@@ -453,8 +472,25 @@ export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
     detailEn: 'Pure index rules carry hasScores=false and are excluded from X8; cumulative received-attention methods carry co-moving disclosure flags.',
   });
 
-  // Run X9 continuation stability diagnostic once on baseModel
+  // 9. anghezi 7b8008ea — X5 Budget-Fraction Method-Order Stability (fk/analyze.py::x5_stats)
+  const x5Stability = runX5BudgetSensitivityStability(probePrompt, baseModel, 4, 8, [10, 20, 35, 50]);
+  invariants.push({
+    id: 'FK_SCRATCH_X5_BUDGET_STABILITY',
+    titleFa: 'پایداری رتبه‌بندی روش‌ها در برابر تغییر بودجه (X5)',
+    titleEn: 'fk_scratch X5: Budget-Fraction Method-Order Stability',
+    ruleRef: 'anghezi 7b8008ea (fk/analyze.py::x5_stats)',
+    passed: Number.isFinite(x5Stability.meanOrderStabilityRho) && x5Stability.byFraction.length === 4,
+    measuredValue: `mean ρ_order=${x5Stability.meanOrderStabilityRho.toFixed(3)} | ${x5Stability.byFraction
+      .filter((x) => x.budgetPercent !== x5Stability.baseFraction)
+      .map((x) => `${x.budgetPercent}%:${x.spearmanOrderVsBase.toFixed(2)}`)
+      .join(' ')}`,
+    detailFa: 'همبستگی ترتیب روش‌های امتیازدار در بودجه‌های ۱۰٪، ۳۵٪ و ۵۰٪ نسبت به پایهٔ ۲۰٪ اندازه‌گیری می‌شود.',
+    detailEn: 'Measures Spearman rank correlation of scored KV method ordering across 10%, 35%, and 50% keep budgets vs base 20%.',
+  });
+
+  // Run X9 continuation stability & err.md §2.2 neutral mean-embedding control once on baseModel
   const x9Audit = runX9ContinuationStabilityAudit(probePrompt, baseModel, 4, 8);
+  const neutralEmbControl = runNeutralEmbeddingControlAudit(probePrompt, baseModel, 4, 8);
 
   return {
     invariants,
@@ -471,6 +507,8 @@ export function runImplementationSelfCheck(sampleOverride?: PromptSample): {
       sumRatioCompactGap: x2Diag.sumRatioCompactGap,
     },
     x9Audit,
+    x5Stability,
+    neutralEmbControl,
   };
 }
 
@@ -482,7 +520,7 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
   const tStart = performance.now();
   const sample = sampleOverride || BENCHMARK_DATASETS[1] || BENCHMARK_DATASETS[0];
 
-  const { invariants, shapleyAudit, x2Diagnostic, x9Audit } = runImplementationSelfCheck(sample);
+  const { invariants, shapleyAudit, x2Diagnostic, x9Audit, x5Stability, neutralEmbControl } = runImplementationSelfCheck(sample);
   const modelRows: RasbtModelBenchmarkRow[] = [];
 
   // Accumulate per-method statistics across all 16 Rasbt models
@@ -634,6 +672,8 @@ export function runAllRasbtModelsBenchmarkReport(sampleOverride?: PromptSample):
     shapleyAudit,
     x2Diagnostic,
     x9Audit,
+    x5Stability,
+    neutralEmbControl,
     modelRows,
     globalLeaderboard,
   };
@@ -643,9 +683,9 @@ export function formatFinalReportAsMarkdown(report: FinalVerificationReport): st
   const lines: string[] = [
     '# Future-KL × Rasbt Multi-Architecture Verification & Benchmark Report',
     `Generated: ${report.timestampIso} | Total Execution: ${report.totalRuntimeMs} ms | Self-Check: ${report.invariantsPassed}/${report.invariantsTotal} Passed`,
-    `Aligned with anghezi commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (fk_scratch remove-only best practices)`,
+    `Aligned with anghezi commit ${ANGHEZI_FK_SCRATCH_REFERENCE.commitSha} (fk_scratch remove-only best practices + err.md §2.2/§3.1)`,
     '',
-    '## 1. Implementation Mathematical Self-Check (Rules 1–7, F3-v2, E3-29, fk_scratch X2/X8/oracle_keep)',
+    '## 1. Implementation Mathematical Self-Check (Rules 1–7, F3-v2, E3-29, fk_scratch X2/X5/X8/oracle_keep)',
     '| Invariant | Rule Ref | Status | Measured |',
     '|---|---|---|---|',
     ...report.invariants.map(
@@ -661,6 +701,18 @@ export function formatFinalReportAsMarkdown(report: FinalVerificationReport): st
     ...(report.x9Audit
       ? [
           `X9 Continuation Stability: greedy↔sampled rho = ${report.x9Audit.spearmanGreedySampled}, greedy↔gold rho = ${report.x9Audit.spearmanGreedyGold}, Jaccard@20 = ${report.x9Audit.jaccardTop20GreedySampled}`,
+        ]
+      : []),
+    ...(report.x5Stability
+      ? [
+          `X5 Budget-Fraction Stability (vs ${report.x5Stability.baseFraction}%): mean rho = ${report.x5Stability.meanOrderStabilityRho} (${report.x5Stability.byFraction
+            .map((x) => `${x.budgetPercent}%:${x.spearmanOrderVsBase}`)
+            .join(', ')})`,
+        ]
+      : []),
+    ...(report.neutralEmbControl
+      ? [
+          `Neutral Mean-Embedding Control (err.md §2.2): remove_gap↔mean_emb rho = ${report.neutralEmbControl.spearmanRemoveVsMeanEmb}, sum_ratio = ${report.neutralEmbControl.sumRatioMeanToRemove}`,
         ]
       : []),
     '',

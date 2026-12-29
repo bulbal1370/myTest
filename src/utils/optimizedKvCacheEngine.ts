@@ -48,6 +48,15 @@ export function tokenizePromptOptimized(
 }
 
 /**
+ * Canonical left-truncation preserving the trailing question/instruction tokens.
+ * Matches anghezi/fk_scratch/fk/experiments.py::tokenize_item (`ids[:, -max_tokens:]`).
+ */
+export function truncateLeftTokens(tokens: string[], maxTokens: number): string[] {
+  if (maxTokens <= 0 || tokens.length <= maxTokens) return tokens;
+  return tokens.slice(-maxTokens);
+}
+
+/**
  * Faithful TypeScript mirror of Sebastian Raschka's
  * rasbt/LLMs-from-scratch/blob/main/ch04/03_kv-cache/gpt_with_kv_cache_optimized.py
  *
@@ -335,7 +344,8 @@ function softmax(logits: number[]): number[] {
  * Rule 4: Float64 probability-space divergence D(P_k || Q_k) >= 0
  */
 function computeStepDivergence(p: number[], q: number[], metric: DivergenceMetric): number {
-  const eps = 1e-12;
+  // Matches anghezi/fk_scratch/fk/oracle.py::divergence_rows (`clamp_min(1e-30)` accumulated in float64)
+  const eps = 1e-30;
   const kl = (a: number[], b: number[]) => {
     let s = 0;
     for (let i = 0; i < a.length; i++) {
@@ -1222,7 +1232,11 @@ export function verifyUseCacheParity(
   mHorizon: number = 12
 ): { passed: boolean; maxAbsDiff: number; checkedSteps: number; architecture: string } {
   const fertility = sample.language === 'fa' ? modelConfig.persianFertility : modelConfig.englishFertility;
-  const rawTokens = tokenizePromptOptimized(sample.prompt, sample.language, fertility).slice(0, 64);
+  // Canonical left-truncation (`ids[:, -max_tokens:]`) preserves trailing question/continuation context
+  const rawTokens = truncateLeftTokens(
+    tokenizePromptOptimized(sample.prompt, sample.language, fertility),
+    64
+  );
   const contTokens = tokenizePromptOptimized(sample.fixedContinuation || 'Answer confirmed.', sample.language, fertility);
   const N = Math.max(2, rawTokens.length);
   const steps = Math.max(4, Math.min(12, mHorizon));
@@ -2552,6 +2566,182 @@ export function runX9ContinuationStabilityAudit(
     spearmanGreedySampled: Number(computeSpearmanRankCorrelation(gS.slice(sinkCount), sS.slice(sinkCount)).toFixed(4)),
     spearmanGreedyGold: Number(computeSpearmanRankCorrelation(gS.slice(sinkCount), gdS.slice(sinkCount)).toFixed(4)),
     jaccardTop20GreedySampled: Number((inter / Math.max(1, uni.size)).toFixed(4)),
+  };
+}
+
+/**
+ * X5 Budget-Fraction Stability Diagnostic mirroring anghezi/fk_scratch/fk/analyze.py::x5_stats:
+ * Compares the ranking of scored KV-cache methods across alternate keep fractions against base (20%).
+ */
+export function runX5BudgetSensitivityStability(
+  sample: PromptSample,
+  modelConfig: HFModelConfig = DEFAULT_HF_MODELS[0],
+  sinkCount: number = 4,
+  mHorizon: number = 8,
+  fractions: number[] = [10, 20, 35, 50]
+): {
+  baseFraction: number;
+  byFraction: {
+    budgetPercent: number;
+    spearmanOrderVsBase: number;
+    top3: string[];
+  }[];
+  meanOrderStabilityRho: number;
+} {
+  const baseFraction = fractions.includes(20) ? 20 : fractions[0];
+  const scoredOrderMap = new Map<number, { methodId: string; rho: number }[]>();
+
+  for (const frac of fractions) {
+    const out = runUnifiedOptimizedKvSimulation(sample, 'evict', 'kl', 'max', mHorizon, frac, sinkCount, modelConfig, 1.0);
+    const scored = out.liveMethodEvaluations
+      .filter((e) => e.hasScores !== false && e.methodId !== 'full_kv' && !e.methodId.startsWith('idea6'))
+      .map((e) => ({ methodId: e.methodId, rho: e.spearmanRho }));
+    scoredOrderMap.set(frac, scored);
+  }
+
+  const baseList = scoredOrderMap.get(baseFraction) || [];
+  const baseById = new Map(baseList.map((x) => [x.methodId, x.rho]));
+  const commonIds = baseList.map((x) => x.methodId).sort();
+  const baseVec = commonIds.map((id) => baseById.get(id) ?? 0);
+
+  const byFraction = fractions.map((frac) => {
+    const altList = scoredOrderMap.get(frac) || [];
+    const altById = new Map(altList.map((x) => [x.methodId, x.rho]));
+    const altVec = commonIds.map((id) => altById.get(id) ?? 0);
+    const rhoOrder = frac === baseFraction ? 1.0 : computeSpearmanRankCorrelation(baseVec, altVec);
+    const top3 = [...altList]
+      .sort((a, b) => b.rho - a.rho)
+      .slice(0, 3)
+      .map((x) => x.methodId);
+    return {
+      budgetPercent: frac,
+      spearmanOrderVsBase: Number(rhoOrder.toFixed(4)),
+      top3,
+    };
+  });
+
+  const nonBase = byFraction.filter((x) => x.budgetPercent !== baseFraction);
+  const meanOrderStabilityRho =
+    nonBase.length > 0
+      ? Number((nonBase.reduce((s, x) => s + x.spearmanOrderVsBase, 0) / nonBase.length).toFixed(4))
+      : 1.0;
+
+  return { baseFraction, byFraction, meanOrderStabilityRho };
+}
+
+/**
+ * Neutral Mean-Embedding Control Audit (anghezi/err.md §2.2):
+ * Compares `remove_gap` against replacing token i's embedding with the prompt's in-distribution
+ * mean embedding vector (instead of out-of-distribution `zero`), separating semantic removal
+ * from intermediate-layer norm shift.
+ */
+export function runNeutralEmbeddingControlAudit(
+  sample: PromptSample,
+  modelConfig: HFModelConfig = DEFAULT_HF_MODELS[0],
+  sinkCount: number = 4,
+  mHorizon: number = 8
+): {
+  spearmanRemoveVsMeanEmb: number;
+  sumRatioMeanToRemove: number;
+  nonSinkCount: number;
+} {
+  const fertility = sample.language === 'fa' ? modelConfig.persianFertility : modelConfig.englishFertility;
+  const rawTokens = tokenizePromptOptimized(sample.prompt, sample.language, fertility);
+  const N = Math.max(2, rawTokens.length);
+  const contTokens = tokenizePromptOptimized(sample.fixedContinuation || 'Answer confirmed.', sample.language, fertility);
+  const m = Math.max(4, Math.min(mHorizon, Math.max(contTokens.length, Math.min(mHorizon, 16))));
+  const kernel = buildRasbtTransformerKernel(modelConfig, N);
+
+  const evidenceSet = new Set<number>(sample.evidenceIndices || []);
+  const needleClean = (sample.needle || '').toLowerCase();
+  rawTokens.forEach((t, i) => {
+    if (needleClean && t.length >= 2 && needleClean.includes(t.toLowerCase())) evidenceSet.add(i);
+  });
+  const targetBuckets = contTokens.map((ct) => tokenToVocabBucket(ct, kernel.vocabBuckets));
+  const primaryBucket = targetBuckets[0] ?? 0;
+
+  const embeddings = rawTokens.map((tok, i) =>
+    buildTokenEmbedding(tok, i, kernel.vocabBuckets, kernel.dim, evidenceSet.has(i), i < sinkCount, evidenceSet.has(i) ? primaryBucket : null, modelConfig.positionalEncoding)
+  );
+  // Compute in-distribution mean embedding across all prompt tokens
+  const meanEmb = new Float32Array(kernel.dim);
+  for (let i = 0; i < N; i++) {
+    for (let d = 0; d < kernel.dim; d++) meanEmb[d] += embeddings[i][d] / N;
+  }
+
+  const posIds = rawTokens.map((_, i) => i);
+  const fullMask = new Array<boolean>(N).fill(true);
+  const basePrefill = runSequencePrefill({
+    embeddings: embeddings.slice(0, N - 1),
+    positionIds: posIds.slice(0, N - 1),
+    attentionMask: fullMask.slice(0, N - 1),
+    kernel,
+    model: modelConfig,
+    sinkCount,
+    windowSize: N + m + 4,
+    skipTensors: true,
+  });
+
+  const contStepEmbs: Float32Array[] = [];
+  const baseContPos: number[] = [];
+  for (let s = 1; s < m; s++) {
+    const cTok = contTokens[(s - 1) % Math.max(1, contTokens.length)] || 'token';
+    const tb = targetBuckets[(s - 1) % Math.max(1, targetBuckets.length)] ?? primaryBucket;
+    const pos = N - 1 + s;
+    contStepEmbs.push(buildTokenEmbedding(cTok, pos, kernel.vocabBuckets, kernel.dim, true, false, tb, modelConfig.positionalEncoding));
+    baseContPos.push(pos);
+  }
+  const baseProbs = runAutoregressiveDecode({
+    prefill: basePrefill,
+    prefixLen: N - 1,
+    kernel,
+    model: modelConfig,
+    stepEmbeddings: [embeddings[N - 1], ...contStepEmbs],
+    stepPosIds: [N - 1, ...baseContPos],
+    sinkCount,
+    temperature: 1.0,
+    cacheSlotMask: fullMask,
+  }).stepProbs;
+
+  const meanScores: number[] = [];
+  for (let i = sinkCount; i < N; i++) {
+    const replaced = embeddings.map((e, idx) => (idx === i ? meanEmb : e));
+    const subPrefill = runSequencePrefill({
+      embeddings: replaced.slice(0, N - 1),
+      positionIds: posIds.slice(0, N - 1),
+      attentionMask: fullMask.slice(0, N - 1),
+      kernel,
+      model: modelConfig,
+      sinkCount,
+      windowSize: N + m + 4,
+      skipTensors: true,
+    });
+    const mProbs = runAutoregressiveDecode({
+      prefill: subPrefill,
+      prefixLen: N - 1,
+      kernel,
+      model: modelConfig,
+      stepEmbeddings: [replaced[N - 1], ...contStepEmbs],
+      stepPosIds: [N - 1, ...baseContPos],
+      sinkCount,
+      temperature: 1.0,
+      cacheSlotMask: fullMask,
+    }).stepProbs;
+    let klSum = 0;
+    for (let k = 0; k < m; k++) klSum += computeStepDivergence(baseProbs[k], mProbs[k], 'kl');
+    meanScores.push(klSum);
+  }
+
+  const rmRun = runUnifiedOptimizedKvSimulation(sample, 'remove', 'kl', 'max', m, 20, sinkCount, modelConfig, 1.0);
+  const rmScores = rmRun.scoresByMethod['idea6_oracle_remove'].slice(sinkCount);
+
+  const sumMean = meanScores.reduce((s, v) => s + v, 0);
+  const sumRm = rmScores.reduce((s, v) => s + v, 0);
+
+  return {
+    spearmanRemoveVsMeanEmb: Number(computeSpearmanRankCorrelation(rmScores, meanScores).toFixed(4)),
+    sumRatioMeanToRemove: Number((sumMean / Math.max(1e-9, sumRm)).toFixed(4)),
+    nonSinkCount: meanScores.length,
   };
 }
 
